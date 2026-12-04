@@ -57,7 +57,7 @@ func SetProviderSkipped(id string, skipped bool) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(HeliosDir(), 0o755); err != nil {
+	if err := ensureHeliosDir(); err != nil {
 		return err
 	}
 	return os.WriteFile(skipFile(), data, 0o644)

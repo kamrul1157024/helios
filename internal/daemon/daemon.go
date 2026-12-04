@@ -133,8 +133,8 @@ func withDesktopEnv(env, desktopEnv map[string]string) map[string]string {
 }
 
 func startDaemon(cfg *Config) error {
-	if err := os.MkdirAll(HeliosDir(), 0755); err != nil {
-		return fmt.Errorf("create helios dir: %w", err)
+	if err := ensureHeliosDir(); err != nil {
+		return err
 	}
 
 	// Set up logs directory and daemon log file
