@@ -354,7 +354,7 @@ func desktopPage() http.Handler {
 	files := http.FileServerFS(desktop.WebFS())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
+		setPageHeaders(w.Header(), desktopCSP)
 		files.ServeHTTP(w, r)
 	})
 }

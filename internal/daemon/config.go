@@ -116,16 +116,39 @@ func DefaultConfig() *Config {
 	}
 }
 
+// ensureHeliosDir creates ~/.helios private to the user, and tightens one an
+// older build left world-readable. Everything secret the daemon keeps lives in
+// it — the database with its pairing tokens, the config with tunnel tokens, the
+// logs — so the directory's mode keeps other local users out of all of it.
+func ensureHeliosDir() error {
+	dir := HeliosDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create helios dir: %w", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return fmt.Errorf("restrict helios dir: %w", err)
+	}
+	return nil
+}
+
 func SaveConfig(cfg *Config) error {
 	configPath := filepath.Join(HeliosDir(), "config.yaml")
-	if err := os.MkdirAll(HeliosDir(), 0755); err != nil {
-		return fmt.Errorf("create helios dir: %w", err)
+	if err := ensureHeliosDir(); err != nil {
+		return err
 	}
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
 		return fmt.Errorf("marshal config: %w", err)
 	}
-	return os.WriteFile(configPath, data, 0644)
+	// The config can hold tunnel credentials. WriteFile only applies the mode
+	// to a file it creates, so an existing one is tightened explicitly.
+	if err := os.WriteFile(configPath, data, 0o600); err != nil {
+		return fmt.Errorf("write config: %w", err)
+	}
+	if err := os.Chmod(configPath, 0o600); err != nil {
+		return fmt.Errorf("restrict config: %w", err)
+	}
+	return nil
 }
 
 func LoadConfig() (*Config, error) {
@@ -135,8 +158,8 @@ func LoadConfig() (*Config, error) {
 	data, err := os.ReadFile(configPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			if err := os.MkdirAll(HeliosDir(), 0755); err != nil {
-				return nil, fmt.Errorf("create helios dir: %w", err)
+			if err := ensureHeliosDir(); err != nil {
+				return nil, err
 			}
 			return cfg, nil
 		}

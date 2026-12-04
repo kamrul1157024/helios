@@ -9,8 +9,18 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
+// MaxTokenLifetime is the longest span between a token's iat and exp the daemon
+// accepts. Clients sign for an hour; a token that claims a longer life is either
+// a bug or one minted to outlast a leak, and refusing it keeps every bearer
+// token short-lived whoever signed it.
+const MaxTokenLifetime = 24 * time.Hour
+
+// clockLeeway absorbs the drift between a phone's clock and the host's.
+const clockLeeway = time.Minute
+
 func ValidateJWT(tokenString string, getPublicKey func(kid string) (ed25519.PublicKey, error)) (string, error) {
-	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
+	var claims jwt.RegisteredClaims
+	token, err := jwt.ParseWithClaims(tokenString, &claims, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodEd25519); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
@@ -26,13 +36,23 @@ func ValidateJWT(tokenString string, getPublicKey func(kid string) (ed25519.Publ
 		}
 
 		return pubKey, nil
-	})
+	},
+		jwt.WithValidMethods([]string{jwt.SigningMethodEdDSA.Alg()}),
+		jwt.WithExpirationRequired(),
+		jwt.WithLeeway(clockLeeway),
+	)
 	if err != nil {
 		return "", fmt.Errorf("invalid token: %w", err)
 	}
 
 	if !token.Valid {
 		return "", fmt.Errorf("token validation failed")
+	}
+	if claims.IssuedAt == nil {
+		return "", fmt.Errorf("token has no iat")
+	}
+	if claims.ExpiresAt.Sub(claims.IssuedAt.Time) > MaxTokenLifetime {
+		return "", fmt.Errorf("token lifetime exceeds %s", MaxTokenLifetime)
 	}
 
 	kid, _ := token.Header["kid"].(string)
