@@ -6,6 +6,11 @@
 #
 #   test/e2e-desktop/run.sh            # build, start, pair, run the probe
 #   test/e2e-desktop/run.sh --no-probe # stop after pairing, for manual work
+#   HELIOS_E2E_APP=1 test/e2e-desktop/run.sh
+#                                      # also drive the real desktop app and the
+#                                      # phone page against it (needs
+#                                      # desktop/node_modules and an X display
+#                                      # or xvfb-run)
 #
 # Needs the guacd bundle from scripts/build-guacd.sh in dist/ (or a path in
 # HELIOS_GUACD_BUNDLE). The container keeps running at the end so the desktop
@@ -79,6 +84,14 @@ docker cp "$name:/home/dev/key.json" "$out/key.json"
 if [ "${1:-}" != "--no-probe" ]; then
     echo "== probe"
     "$out/probe" check --key "$out/key.json" --container "$name"
+fi
+
+if [ "${HELIOS_E2E_APP:-}" = "1" ]; then
+    echo "== app"
+    run=()
+    if [ -z "${DISPLAY:-}" ]; then run=(xvfb-run -a); fi
+    (cd "$root/desktop" && node build.mjs && \
+        HELIOS_LIVE_DESKTOP_KEY="$out/key.json" ${run[@]+"${run[@]}"} npx playwright test e2e/desktop-live.spec.ts)
 fi
 
 cat <<EOF
