@@ -27,6 +27,9 @@ type fakeSystem struct {
 	rootCalls  []string
 	rootWrites []string
 	aptOutput  string // when set, apt-get install fails with this output
+	// unreadable paths answer a user read with a permission error, as a
+	// root-only directory does.
+	unreadable map[string]bool
 }
 
 func newFakeSystem() *fakeSystem {
@@ -70,7 +73,7 @@ func (f *fakeSystem) Root(ctx context.Context, argv ...string) (string, error) {
 		f.files[xrdpINI] = xrdpINISample
 		f.files[sesmanINI] = "[Sessions]\nKillDisconnected=true\nPolicy=Default\n"
 		f.files[pamPath] = sesmanPAM
-	case argv[0] == "systemctl" && argv[1] == "restart":
+	case argv[0] == "systemctl" && (argv[1] == "restart" || argv[1] == "start"):
 		f.active = true
 	case argv[0] == "rm":
 		delete(f.files, argv[len(argv)-1])
@@ -100,6 +103,9 @@ func contains(list []string, s string) bool {
 func (f *fakeSystem) ReadFile(path string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.unreadable[path] {
+		return nil, os.ErrPermission
+	}
 	body, ok := f.files[path]
 	if !ok {
 		return nil, os.ErrNotExist
@@ -220,6 +226,53 @@ func TestInstallFromNothingThenAgainDoesNothing(t *testing.T) {
 	}
 	if *starts != 2 {
 		t.Fatalf("starts = %d; the daemon's half of step 6 runs every time", *starts)
+	}
+}
+
+// On Ubuntu 26.04 the polkit rules directory is root-only. An installed
+// desktop must still read as installed, and running the install again must
+// not restart xrdp-sesman, which would orphan the live session.
+func TestRootOnlyPolkitRuleIsNotAReasonToRestart(t *testing.T) {
+	sys := newFakeSystem()
+	in, _ := newTestInstaller(t, sys)
+	ctx := context.Background()
+	if err := in.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sys.unreadable = map[string]bool{in.polkitPath(): true}
+	if got := in.Missing(ctx); len(got) != 0 {
+		t.Fatalf("Missing with a root-only polkit rule = %v", got)
+	}
+	sys.resetLog()
+	if err := in.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sys.rootCalls) != 0 || len(sys.rootWrites) != 0 {
+		t.Fatalf("second run did root work: calls %v, writes %v", sys.rootCalls, sys.rootWrites)
+	}
+}
+
+// A stopped xrdp is started, not restarted: only a changed config needs the
+// restart that makes sesman forget its sessions.
+func TestStoppedXRDPIsStartedNotRestarted(t *testing.T) {
+	sys := newFakeSystem()
+	in, _ := newTestInstaller(t, sys)
+	ctx := context.Background()
+	if err := in.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sys.active = false
+	sys.resetLog()
+	if err := in.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range sys.rootCalls {
+		if strings.Contains(c, "restart") {
+			t.Fatalf("root calls %v restart xrdp with no config change", sys.rootCalls)
+		}
+	}
+	if !sys.active {
+		t.Fatal("xrdp was not started")
 	}
 }
 
