@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, Menu, nativeTheme, net, protocol, session, shell } from 'electron'
+import { app, BrowserWindow, globalShortcut, Menu, nativeTheme, net, protocol, session } from 'electron'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -12,6 +12,7 @@ import { UpdateChecker } from './updates.ts'
 import { TerminalManager } from './terminals.ts'
 import { ThemeRegistry } from './themes.ts'
 import { registerIpc } from './ipc.ts'
+import { lockNavigation } from './navigation.ts'
 
 /** dist/main → dist. The main bundle is CommonJS, so __dirname is the real thing. */
 const distDir = path.join(__dirname, '..')
@@ -74,6 +75,11 @@ protocol.registerSchemesAsPrivileged([
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
+  // Every window, including the HUD and any added later, rather than each one
+  // remembering to: see lockNavigation.
+  app.on('web-contents-created', (_event, contents) => {
+    if (contents.getType() === 'window') lockNavigation(contents)
+  })
   app.on('second-instance', (_event, argv) => {
     focusWindow()
     const link = argv.find((arg) => arg.startsWith('helios://'))
@@ -283,17 +289,6 @@ function createWindow(): void {
     window = null
   })
 
-  // Nothing in this app should navigate. Links open in the user's browser, and
-  // an attempt to navigate the window itself is a bug or worse.
-  window.webContents.setWindowOpenHandler(({ url }) => {
-    // Web links open in the browser; anything else (file:, javascript:, …) is
-    // dropped. The renderer's terminal link handlers route here via window.open.
-    if (url.startsWith('https://') || url.startsWith('http://')) void shell.openExternal(url)
-    return { action: 'deny' }
-  })
-  window.webContents.on('will-navigate', (event, url) => {
-    if (url !== window?.webContents.getURL()) event.preventDefault()
-  })
 
   // Per load rather than once: the zoom factor belongs to the page, so after a
   // reload the window would come back at 100% while the setting said otherwise.
