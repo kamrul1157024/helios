@@ -212,7 +212,11 @@ func NewPublicServer(bind string, port int, shared *Shared) *PublicServer {
 	s := &PublicServer{shared: shared}
 
 	globalLimiter := newIPRateLimiter(1000, time.Minute)
+	// Five tries a minute for each client, and thirty for everyone together.
+	// The token is 256-bit and lasts two minutes, so neither limit is what
+	// stops a guess; they keep a flood of pairing calls cheap to refuse.
 	pairLimiter := newIPRateLimiter(5, time.Minute)
+	pairGlobal := newIPRateLimiter(30, time.Minute)
 
 	mux := http.NewServeMux()
 
@@ -229,7 +233,7 @@ func NewPublicServer(bind string, port int, shared *Shared) *PublicServer {
 	// phone's WebView loads holds no secret, so it needs no auth either.
 	mux.HandleFunc("GET /api/desktop/tunnel", s.handleDesktopTunnel)
 	mux.Handle("GET /desktop/", http.StripPrefix("/desktop/", desktopPage()))
-	mux.Handle("POST /api/auth/pair", pairLimiter.middleware(http.HandlerFunc(s.handlePair)))
+	mux.Handle("POST /api/auth/pair", limitRequests(pairLimiter, pairGlobal, http.HandlerFunc(s.handlePair)))
 
 	// Auth-protected API endpoints
 	bearerAuth := bearerAuthMiddleware(shared.DB)

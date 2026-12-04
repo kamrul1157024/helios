@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -25,10 +26,16 @@ func TestClientIPTrustsForwardedOnlyFromLoopback(t *testing.T) {
 			want:       "203.0.113.7",
 		},
 		{
-			name:       "loopback peer, forwarded chain uses left-most",
+			name:       "loopback peer, forwarded chain uses right-most",
 			remoteAddr: "127.0.0.1:54321",
 			forwarded:  "203.0.113.7, 70.41.3.18, 150.172.238.178",
-			want:       "203.0.113.7",
+			want:       "150.172.238.178",
+		},
+		{
+			name:       "client-written entries left of the tunnel's are ignored",
+			remoteAddr: "127.0.0.1:54321",
+			forwarded:  "1.2.3.4, 198.51.100.9",
+			want:       "198.51.100.9",
 		},
 		{
 			name:       "IPv6 loopback peer",
@@ -60,9 +67,9 @@ func TestClientIPTrustsForwardedOnlyFromLoopback(t *testing.T) {
 			want:       "127.0.0.1",
 		},
 		{
-			name:       "loopback peer, empty first element falls back",
+			name:       "loopback peer, empty last element falls back",
 			remoteAddr: "127.0.0.1:54321",
-			forwarded:  ", 203.0.113.7",
+			forwarded:  "203.0.113.7, ",
 			want:       "127.0.0.1",
 		},
 	}
@@ -112,5 +119,62 @@ func TestRateLimiterSeparatesProxiedClients(t *testing.T) {
 	// A different client behind the same proxy must still be served.
 	if code := send("198.51.100.9"); code != http.StatusOK {
 		t.Errorf("second client = %d, want 200 (buckets are shared)", code)
+	}
+}
+
+// TestRateLimiterIgnoresSpoofedForwardedPrefix is the attack: a caller behind
+// the tunnel writes a new address in front of the one the tunnel appends, on
+// every request, hoping for a fresh bucket each time. Only the tunnel's entry
+// counts, so the caller stays in its own bucket.
+func TestRateLimiterIgnoresSpoofedForwardedPrefix(t *testing.T) {
+	limiter := newIPRateLimiter(3, time.Minute)
+	handler := limitRequests(limiter, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	refused := 0
+	for i := 0; i < 10; i++ {
+		r := httptest.NewRequest(http.MethodPost, "/api/auth/pair", nil)
+		r.RemoteAddr = "127.0.0.1:54321"
+		r.Header.Set("X-Forwarded-For", fmt.Sprintf("10.0.0.%d, 198.51.100.9", i))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code == http.StatusTooManyRequests {
+			refused++
+		}
+	}
+	if refused != 7 {
+		t.Fatalf("refused %d of 10 spoofed requests, want 7", refused)
+	}
+}
+
+// TestRepeatedForwardedHeaderUsesTheLastLine: a client may send its own
+// X-Forwarded-For line, and the tunnel adds another after it.
+func TestRepeatedForwardedHeaderUsesTheLastLine(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/api/auth/pair", nil)
+	r.RemoteAddr = "127.0.0.1:54321"
+	r.Header.Add("X-Forwarded-For", "1.2.3.4")
+	r.Header.Add("X-Forwarded-For", "198.51.100.9")
+	if got := clientIP(r); got != "198.51.100.9" {
+		t.Fatalf("clientIP() = %q, want the tunnel's 198.51.100.9", got)
+	}
+}
+
+// TestGlobalCapBoundsEveryBucket: however many buckets callers spread over,
+// the total stays under the global cap.
+func TestGlobalCapBoundsEveryBucket(t *testing.T) {
+	handler := limitRequests(newIPRateLimiter(5, time.Minute), newIPRateLimiter(4, time.Minute),
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	served := 0
+	for i := 0; i < 10; i++ {
+		r := httptest.NewRequest(http.MethodPost, "/api/auth/pair", nil)
+		r.RemoteAddr = fmt.Sprintf("198.51.100.%d:44444", i)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code == http.StatusOK {
+			served++
+		}
+	}
+	if served != 4 {
+		t.Fatalf("served %d requests from 10 clients, want the global cap of 4", served)
 	}
 }
