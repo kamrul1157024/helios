@@ -45,6 +45,8 @@ interface Props {
   agent: AgentMarks
   /** Shows a path in the system file manager. Absent for a remote host. */
   onRevealInOS?: (path: string) => void
+  /** Saves a copy of a file to this machine (spec 67). */
+  onDownload?: (path: string) => void
   /** False while another view of the explorer is in front. It stays mounted. */
   visible?: boolean
 }
@@ -84,6 +86,7 @@ export function FileTree({
   git,
   agent,
   onRevealInOS,
+  onDownload,
   visible = true,
 }: Props): JSX.Element {
   // Read by the reveal effect, which adds to what is already open without
@@ -255,6 +258,7 @@ export function FileTree({
       { label: 'Copy path', run: () => void navigator.clipboard.writeText(entry.path) },
       { label: 'Copy relative path', run: () => void navigator.clipboard.writeText(relative) },
       ...(onRevealInOS ? [{ label: 'Reveal in file manager', run: () => onRevealInOS(entry.path) }] : []),
+      ...(onDownload && !entry.is_dir ? [{ label: 'Download…', run: () => onDownload(entry.path) }] : []),
     ]
   }
 

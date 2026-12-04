@@ -151,6 +151,11 @@ const helios = {
     /** Stages an HTML page and returns the URL to point a frame at. */
     stage: (html: string) => call<string>('preview:stage', html),
   },
+  files: {
+    /** Asks where, then streams the host's file there. Null when cancelled. */
+    download: (hostId: string, path: string) => call<unknown>('files:download', hostId, path),
+    onDownloadProgress: (fn: (payload: unknown) => void) => on('files:download-progress', fn),
+  },
   shell: {
     /** Shows a file in the system file manager. Local hosts only. */
     reveal: (hostId: string, path: string) => call<void>('shell:reveal', hostId, path),

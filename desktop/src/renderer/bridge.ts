@@ -145,6 +145,12 @@ interface RawBridge {
     /** Stages an HTML page and returns the URL to point a frame at. */
     stage(html: string): Promise<string>
   }
+  files: {
+    /** Asks where with the native dialog, then streams the file there. Null
+     *  when the dialog was cancelled. */
+    download(hostId: string, path: string): Promise<{ path: string; bytes: number } | null>
+    onDownloadProgress(fn: (payload: { path: string; received: number; total: number }) => void): Unsubscribe
+  }
   shell: {
     /** Shows a file in the system file manager. Refused for a remote host. */
     reveal(hostId: string, path: string): Promise<void>

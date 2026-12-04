@@ -22,6 +22,22 @@ const _imageMime = <String, String>{
 
 const _htmlExtensions = <String>{'html', 'htm', 'xhtml'};
 
+/// Formats the player is asked to play (spec 67). Whether the phone can decode
+/// a given file is the platform's business; one it cannot says so, and the
+/// download still works.
+const _videoExtensions = <String>{'mp4', 'm4v', 'mov', 'webm', 'mkv', 'ogv'};
+
+const _audioExtensions = <String>{
+  'mp3',
+  'wav',
+  'ogg',
+  'oga',
+  'opus',
+  'm4a',
+  'aac',
+  'flac',
+};
+
 /// Lowercased, and empty for a dotfile or a name with no dot in it.
 String extensionOf(String path) {
   final name = path.substring(path.lastIndexOf('/') + 1);
@@ -33,6 +49,13 @@ String extensionOf(String path) {
 bool isImagePath(String path) => _imageMime.containsKey(extensionOf(path));
 
 bool isHtmlPath(String path) => _htmlExtensions.contains(extensionOf(path));
+
+bool isVideoPath(String path) => _videoExtensions.contains(extensionOf(path));
+
+bool isAudioPath(String path) => _audioExtensions.contains(extensionOf(path));
+
+/// Played from a stream, never read whole.
+bool isMediaPath(String path) => isVideoPath(path) || isAudioPath(path);
 
 /// The mime for a data URL. Only the ones a preview inlines are named; anything
 /// else is served as bytes, which is what a browser assumes anyway.
@@ -57,6 +80,8 @@ enum FileFamily {
   text,
   data,
   image,
+  video,
+  audio,
   html,
   style,
   shell,
@@ -126,6 +151,8 @@ const _families = <String, FileFamily>{
 FileFamily familyOf(String path) {
   final extension = extensionOf(path);
   if (_imageMime.containsKey(extension)) return FileFamily.image;
+  if (_videoExtensions.contains(extension)) return FileFamily.video;
+  if (_audioExtensions.contains(extension)) return FileFamily.audio;
   if (_htmlExtensions.contains(extension)) return FileFamily.html;
   final known = _families[extension];
   if (known != null) return known;

@@ -4,6 +4,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { DesktopManager } from './desktop.ts'
+import { serveFiles } from './files.ts'
 import { HostRegistry } from './hosts.ts'
 import { Hud } from './hud.ts'
 import { Notifier, type NotifyTarget } from './notify.ts'
@@ -12,6 +13,7 @@ import { UpdateChecker } from './updates.ts'
 import { TerminalManager } from './terminals.ts'
 import { ThemeRegistry } from './themes.ts'
 import { registerIpc } from './ipc.ts'
+import { FILE_SCHEME } from '../shared/file-scheme.ts'
 import { lockNavigation } from './navigation.ts'
 
 /** dist/main → dist. The main bundle is CommonJS, so __dirname is the real thing. */
@@ -65,6 +67,9 @@ const PREVIEW_SCHEME = 'helios-preview'
 protocol.registerSchemesAsPrivileged([
   { scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
   { scheme: PREVIEW_SCHEME, privileges: { standard: true, secure: true } },
+  // A host's file, for <video>, <audio> and a large <img> (spec 67). `stream`
+  // lets Chromium read the body as it arrives, which seeking depends on.
+  { scheme: FILE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ])
 
 /**
@@ -104,6 +109,7 @@ async function start(): Promise<void> {
   servePreviews()
 
   hosts = new HostRegistry()
+  serveFiles(hosts)
   terminals = new TerminalManager(hosts)
   prefs = new PrefsStore()
   prefs.load()
@@ -318,7 +324,13 @@ function hardenSession(): void {
         ...details.responseHeaders,
         'Content-Security-Policy': [
           "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-            `img-src 'self' data: ${MEDIA_SCHEME}:; font-src 'self' data:; connect-src 'none'; ` +
+            // blob: is the picture the files panel builds from bytes it read
+            // over IPC (spec 65, 2.2). Without it every raw-read image was
+            // refused and drew as a broken one (spec 67).
+            `img-src 'self' data: blob: ${MEDIA_SCHEME}: ${FILE_SCHEME}:; font-src 'self' data:; connect-src 'none'; ` +
+            // A host's media, through the scheme that adds the key in this
+            // process. The preview's own policy does not name it.
+            `media-src 'self' ${FILE_SCHEME}:; ` +
             // Framing that one scheme, and nothing else. This is what lets a
             // preview be a document of its own rather than a srcdoc that has
             // to live under the policy above. `script-src` stays 'self'.

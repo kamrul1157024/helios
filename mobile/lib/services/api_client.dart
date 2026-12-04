@@ -118,6 +118,25 @@ class ApiClient {
     return resp;
   }
 
+  /// A GET whose body is read as it arrives rather than all at once — a
+  /// download that may be larger than memory (spec 67).
+  ///
+  /// The caller owns the stream and must read or cancel it.
+  Future<http.StreamedResponse> getStream(String path) async {
+    Future<http.StreamedResponse> attempt() async {
+      final request = http.Request('GET', Uri.parse('$serverUrl$path'));
+      request.headers.addAll(await _authHeaders());
+      return _http.send(request);
+    }
+
+    final resp = await attempt();
+    if (resp.statusCode != 401) return resp;
+    debugPrint('[ApiClient] 401 on GET $path — refreshing token');
+    await resp.stream.drain<void>();
+    invalidateToken();
+    return attempt();
+  }
+
   Future<http.Response> post(String path, {Map<String, dynamic>? body}) async {
     final encoded = body != null ? jsonEncode(body) : null;
     final resp = await _http.post(

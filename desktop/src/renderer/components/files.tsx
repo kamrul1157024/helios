@@ -4,7 +4,7 @@ import type { Text } from '@codemirror/state'
 
 import { api, bridge, statusOf } from '../bridge.ts'
 import { changedLines, fileDiff, gutterMarks } from '../diff.ts'
-import { dataUrl, extensionOf, kindOf, mimeForPath, type FileKind } from '../filetype.ts'
+import { dataUrl, extensionOf, isMediaPath, kindOf, mimeForPath, type FileKind } from '../filetype.ts'
 import { changedPaths, fileEffectFor } from '../keys.ts'
 import { isMarkdownPath, languageForPath, renderMarkdownBlocks } from '../markdown.ts'
 import { useFenceHighlight } from '../highlighter.ts'
@@ -31,6 +31,7 @@ import { describeFileError } from './file-errors.ts'
 import { FileTree } from './file-tree.tsx'
 import { FindInFiles } from './find-in-files.tsx'
 import { HtmlPreview, useInlineImages } from './html-preview.tsx'
+import { DownloadButton, MediaFile, downloadFile } from './media-file.tsx'
 import { Chevron, Close, Copy, Reload, Search, Wrap } from './icons.tsx'
 import { Modal } from './newsession.tsx'
 import { PathLabel } from './path-label.tsx'
@@ -308,6 +309,12 @@ export function FilesPanel({
         if (activate) setActivePath(path)
       }
 
+      // A video or a sound is never read whole: its view streams it (spec 67).
+      if (isMediaPath(path)) {
+        add()
+        return true
+      }
+
       // A person asked for this file: the tab opens now, with its header, and
       // the body follows (spec 65, B1). With the hover prefetch it is usually
       // already there. A failure says what failed in the tab itself.
@@ -545,7 +552,7 @@ export function FilesPanel({
   /** Fetches a file ahead of the click. Never for an open tab: see the query. */
   const prefetch = useCallback(
     (path: string): void => {
-      if (tabsRef.current.some((tab) => tab.path === path)) return
+      if (tabsRef.current.some((tab) => tab.path === path) || isMediaPath(path)) return
       void client.prefetchQuery(fileContentQuery(hostId, path))
     },
     [hostId, client],
@@ -992,6 +999,7 @@ export function FilesPanel({
           git={git}
           agent={agent}
           onRevealInOS={revealInOS}
+          onDownload={(path) => void downloadFile(hostId, path)}
           visible={side === 'tree'}
         />
         {findUsed && (
@@ -1293,7 +1301,10 @@ function ActiveFile({
   const modes: TabMode[] = deleted
     ? ['diff']
     : ['edit', ...(scopeFile ? (['diff'] as const) : []), ...(hasPreview(tab.path) ? (['preview'] as const) : [])]
-  const { data, error, refetch } = useQuery({ ...fileContentQuery(hostId, tab.path), enabled: !deleted })
+  // A video or a sound is played from a stream, never read whole into the
+  // cache (spec 67).
+  const media = isMediaPath(tab.path)
+  const { data, error, refetch } = useQuery({ ...fileContentQuery(hostId, tab.path), enabled: !deleted && !media })
 
   // The change bar: the file's own patch against HEAD, asked for only when git
   // says the file has one. Refreshed with every other git read when a file
@@ -1349,6 +1360,13 @@ function ActiveFile({
     )
   }
 
+  // A picture too big for the cache streams instead, the way a video does.
+  const kind = kindOf(tab.path)
+  const streamed = kind === 'video' || kind === 'audio' || (kind === 'image' && isTooLarge(error))
+  if (streamed) {
+    return <MediaFile hostId={hostId} path={tab.path} label={relativeTo(root, tab.path)} kind={kind} />
+  }
+
   if (!data) {
     return (
       <div className="ws-editor">
@@ -1362,6 +1380,8 @@ function ActiveFile({
           <HeadButton title="Copy path" onClick={() => void navigator.clipboard.writeText(tab.path)}>
             <Copy />
           </HeadButton>
+          {/* A file too large to open is exactly the one worth saving. */}
+          {error && <DownloadButton hostId={hostId} path={tab.path} />}
         </header>
         {error ? (
           <div className="ws-error" role="alert">
@@ -1408,6 +1428,11 @@ function ActiveFile({
       onPositionChange={onPositionChange}
     />
   )
+}
+
+function isTooLarge(error: unknown): boolean {
+  const { status, code } = (error ?? {}) as { status?: number; code?: string }
+  return code === 'too_large' || status === 413
 }
 
 /** Markdown and HTML have a rendered view beside their source. */
@@ -1718,6 +1743,7 @@ function FileView({
             <Copy />
           </HeadButton>
         )}
+        <DownloadButton hostId={hostId} path={file.path} />
         {!file.readOnly && (
           <button className="filled tiny" disabled={!file.dirty} onClick={onSave}>
             Save

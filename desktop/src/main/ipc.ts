@@ -1,7 +1,10 @@
-import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
+import path from 'node:path'
+
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
 
 import { type ApiClient } from './api.ts'
 import type { DesktopManager, OpenDesktopRequest } from './desktop.ts'
+import { downloadTo, type DownloadProgress } from './files.ts'
 import { stagePreview } from './main.ts'
 import type { HostRegistry } from './hosts.ts'
 import type { Notifier } from './notify.ts'
@@ -200,6 +203,28 @@ export function registerIpc(deps: IpcDeps): void {
   handle('shell:reveal', async (_e, hostId: string, path: string) => {
     if (!hosts.require(hostId).record.local) throw new Error('not a local host')
     shell.showItemInFolder(path)
+  })
+
+  // ─── Downloads ─────────────────────────────────────────────────────────
+
+  // Asks where, then streams the file there (spec 67, 2.4). Null when the
+  // dialog was waved away. The host's path is POSIX whatever this machine is.
+  handle('files:download', async (event, hostId: string, source: string) => {
+    const api = hosts.require(hostId).api
+    const options = {
+      title: 'Download',
+      defaultPath: path.join(app.getPath('downloads'), path.posix.basename(source)),
+    }
+    const parent = BrowserWindow.fromWebContents(event.sender)
+    const picked = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options)
+    if (picked.canceled || !picked.filePath) return null
+    const report = (received: number, total: number): void => {
+      if (event.sender.isDestroyed()) return
+      const progress: DownloadProgress = { path: source, received, total }
+      event.sender.send('files:download-progress', progress)
+    }
+    const bytes = await downloadTo(api, source, picked.filePath, report)
+    return { path: picked.filePath, bytes }
   })
 
   // ─── HTML previews ─────────────────────────────────────────────────────

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show File;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1365,6 +1366,64 @@ class DaemonAPIService extends ChangeNotifier {
     throw error;
   }
 
+  /// Where a player streams [path] from, and the header that lets it in
+  /// (spec 67, 3.1). `stream=1` tells the daemon the body is not held in
+  /// memory, which lifts its 10 MB limit. The player sends its own Range
+  /// requests with the header attached.
+  Future<MediaSource> mediaSource(String path) async {
+    return MediaSource(
+      uri: Uri.parse(
+        '$serverUrl/api/file/raw?path=${Uri.encodeComponent(path)}&stream=1',
+      ),
+      headers: {'Authorization': 'Bearer ${await _api.getToken()}'},
+    );
+  }
+
+  /// Streams [path] into [destination], never holding more than one chunk.
+  ///
+  /// [onProgress] hears the bytes so far and the size the daemon gave, or 0.
+  /// [cancelled] is asked between chunks; a cancelled or failed download
+  /// deletes what it wrote and throws. Returns the bytes written.
+  Future<int> downloadFile(
+    String path,
+    File destination, {
+    void Function(int received, int total)? onProgress,
+    bool Function()? cancelled,
+  }) async {
+    final http.StreamedResponse resp;
+    try {
+      resp = await _api.getStream(
+        '/api/file/raw?path=${Uri.encodeComponent(path)}&download=1',
+      );
+    } catch (e) {
+      throw FileError(FileErrorKind.unreachable, path, detail: '$e');
+    }
+    if (resp.statusCode != 200) {
+      final body = await resp.stream.bytesToString();
+      throw FileError.fromResponse(resp.statusCode, body, path);
+    }
+    final total =
+        int.tryParse(resp.headers['x-helios-size'] ?? '') ??
+        resp.contentLength ??
+        0;
+    final sink = destination.openWrite();
+    var received = 0;
+    try {
+      await for (final chunk in resp.stream) {
+        if (cancelled?.call() ?? false) throw const DownloadCancelled();
+        sink.add(chunk);
+        received += chunk.length;
+        onProgress?.call(received, total);
+      }
+      await sink.close();
+    } catch (_) {
+      await sink.close();
+      if (await destination.exists()) await destination.delete();
+      rethrow;
+    }
+    return received;
+  }
+
   static bool _hasErrorCode(String body) {
     try {
       final data = jsonDecode(body);
@@ -2452,4 +2511,20 @@ class ForkResult {
   const ForkResult({this.sessionId = '', this.warnings = const [], this.error});
 
   bool get ok => error == null && sessionId.isNotEmpty;
+}
+
+/// A stream a player can open: the URL, and the header it must send.
+class MediaSource {
+  final Uri uri;
+  final Map<String, String> headers;
+
+  const MediaSource({required this.uri, required this.headers});
+}
+
+/// A download the person stopped before it finished.
+class DownloadCancelled implements Exception {
+  const DownloadCancelled();
+
+  @override
+  String toString() => 'Download cancelled';
 }

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart' as rp;
 import '../providers/daemon_providers.dart';
 import '../services/daemon_api_service.dart';
 import '../utils/file_types.dart';
+import '../widgets/file_download.dart';
 import '../widgets/git_diff_view.dart';
 import '../widgets/git_scope.dart';
 import '../widgets/skeleton.dart';
@@ -279,6 +280,28 @@ class _FileBrowserScreenState extends rp.ConsumerState<FileBrowserScreen>
     if (reopen != null) _openFile(reopen);
   }
 
+  /// A long press on a file: the actions that do not need it open.
+  Future<void> _showFileActions(String path) async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.download),
+              title: const Text('Download'),
+              onTap: () => Navigator.pop(context, 'download'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (picked == 'download' && mounted) {
+      await downloadAndShare(context, ref, widget.hostId, path);
+    }
+  }
+
   Future<void> _openFile(String path, {int? line, DiffTarget? diff}) async {
     if (!mounted) return;
     final reveal = await Navigator.of(context).push<String>(
@@ -521,6 +544,9 @@ class _FileBrowserScreenState extends rp.ConsumerState<FileBrowserScreen>
                   onTap: entry.isDir
                       ? () => _navigateTo(entry.path)
                       : () => _openFile(entry.path),
+                  onLongPress: entry.isDir
+                      ? null
+                      : () => _showFileActions(entry.path),
                 );
               },
             ),
@@ -810,6 +836,8 @@ IconData _familyIcon(FileFamily family) => switch (family) {
   FileFamily.text => Icons.description_outlined,
   FileFamily.data => Icons.data_object,
   FileFamily.image => Icons.image_outlined,
+  FileFamily.video => Icons.movie_outlined,
+  FileFamily.audio => Icons.audiotrack_outlined,
   FileFamily.html => Icons.html,
   FileFamily.style => Icons.palette_outlined,
   FileFamily.shell => Icons.terminal,
@@ -903,11 +931,15 @@ class FileEntryTile extends StatelessWidget {
   final FileMarks marks;
   final VoidCallback onTap;
 
+  /// What else can be done with a file: download it (spec 67).
+  final VoidCallback? onLongPress;
+
   const FileEntryTile({
     super.key,
     required this.entry,
     required this.marks,
     required this.onTap,
+    this.onLongPress,
   });
 
   @override
@@ -972,6 +1004,7 @@ class FileEntryTile extends StatelessWidget {
         ],
       ),
       onTap: onTap,
+      onLongPress: onLongPress,
       dense: true,
     );
     if (entry.ignored != true) return tile;

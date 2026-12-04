@@ -694,6 +694,38 @@ export class ApiClient {
     return { ...meta, status: 200, encoding, size: meta.size || body.byteLength, body }
   }
 
+  /**
+   * A raw read left as a stream, for media and downloads (spec 67).
+   *
+   * No deadline: a video plays for as long as it plays, and a download over a
+   * tunnel can take minutes. The caller's signal is what ends it. `stream=1`
+   * tells the daemon this caller does not hold the whole body in memory, which
+   * is what lifts its 10 MB limit.
+   */
+  async openRaw(
+    path: string,
+    opts: { download?: boolean; headers?: Record<string, string>; signal?: AbortSignal } = {},
+  ): Promise<Response> {
+    const query = queryString({ path, stream: '1', download: opts.download ? '1' : undefined })
+    const attempt = (): Promise<Response> =>
+      fetch(`${this.baseUrl}/api/file/raw${query}`, {
+        headers: { Authorization: this.authHeader(), ...opts.headers },
+        signal: opts.signal,
+      })
+    let response = await attempt()
+    if (response.status === 401) {
+      this.invalidate()
+      response = await attempt()
+    }
+    return response
+  }
+
+  /** The error a refused raw stream becomes, read off its JSON body. */
+  async rawFailure(response: Response): Promise<ApiError> {
+    const text = await response.text()
+    return failure(response.status, text ? safeParse(text) : undefined, 'GET /api/file/raw')
+  }
+
   searchFiles(path: string, q: string, limit?: number): Promise<FileSearchResult> {
     const query = queryString({ path, q, limit: limit ? String(limit) : undefined })
     return this.request('GET', `/api/files/search${query}`)

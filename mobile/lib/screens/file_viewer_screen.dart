@@ -9,9 +9,11 @@ import '../services/daemon_api_service.dart';
 import '../utils/file_types.dart';
 import '../widgets/ask_ai_sheet.dart';
 import '../widgets/code_view.dart';
+import '../widgets/file_download.dart';
 import '../widgets/git_diff_view.dart';
 import '../widgets/html_preview.dart';
 import '../widgets/markdown_view.dart';
+import '../widgets/media_player.dart';
 import '../widgets/skeleton.dart';
 import 'file_browser_screen.dart';
 import 'routes.dart';
@@ -119,7 +121,7 @@ class _FileViewerScreenState extends rp.ConsumerState<FileViewerScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_readOnOpen || _diffOnly) return;
+    if (_readOnOpen || _diffOnly || _media) return;
     _readOnOpen = true;
     ref.invalidate(readFileProvider(_fileKey));
   }
@@ -159,6 +161,12 @@ class _FileViewerScreenState extends rp.ConsumerState<FileViewerScreen>
   String get _fileName => widget.path.split('/').last;
 
   bool get _isMarkdown => isMarkdownPath(widget.path);
+
+  /// A video or a sound: played from a stream, never read whole (spec 67).
+  bool get _media => isMediaPath(widget.path);
+
+  void _download() =>
+      downloadAndShare(context, ref, widget.hostId, widget.path);
 
   /// The path as a reader would write it: from the checkout when the file is
   /// in it, so `lib/main.dart:12-20` rather than a home directory first.
@@ -296,7 +304,7 @@ class _FileViewerScreenState extends rp.ConsumerState<FileViewerScreen>
 
   @override
   Widget build(BuildContext context) {
-    if (!_diffOnly) {
+    if (!_diffOnly && !_media) {
       _file = ref.watch(readFileProvider(_fileKey));
       ref.listen(
         readFileProvider(_fileKey),
@@ -374,6 +382,13 @@ class _FileViewerScreenState extends rp.ConsumerState<FileViewerScreen>
               target: widget.diff!,
               sessionId: widget.sessionId,
             )
+          : _media
+          ? MediaPlayerView(
+              hostId: widget.hostId,
+              path: widget.path,
+              audio: isAudioPath(widget.path),
+              onDownload: _download,
+            )
           : _buildContent(theme, prefs),
       // The diff carries its own bar, with its own selection, inside it.
       bottomNavigationBar: _showDiff ? null : _buildBottomBar(theme),
@@ -426,6 +441,8 @@ class _FileViewerScreenState extends rp.ConsumerState<FileViewerScreen>
           case 'path':
             Clipboard.setData(ClipboardData(text: widget.path));
             _toast('Copied ${widget.path}');
+          case 'download':
+            _download();
         }
       },
       itemBuilder: (_) => [
@@ -438,6 +455,7 @@ class _FileViewerScreenState extends rp.ConsumerState<FileViewerScreen>
         if (canCopy)
           const PopupMenuItem(value: 'copy', child: Text('Copy content')),
         const PopupMenuItem(value: 'path', child: Text('Copy path')),
+        const PopupMenuItem(value: 'download', child: Text('Download')),
       ],
     );
   }
@@ -703,11 +721,20 @@ class _FileViewerScreenState extends rp.ConsumerState<FileViewerScreen>
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
               textAlign: TextAlign.center,
             ),
+            const SizedBox(height: 24),
+            _downloadButton(),
           ],
         ),
       ),
     );
   }
+
+  /// A file this screen cannot show is the one most worth saving.
+  Widget _downloadButton() => FilledButton.icon(
+    onPressed: _download,
+    icon: const Icon(Icons.download),
+    label: const Text('Download'),
+  );
 
   Widget _buildBinaryView(ThemeData theme, FileReadResult file) {
     return Center(
@@ -734,6 +761,8 @@ class _FileViewerScreenState extends rp.ConsumerState<FileViewerScreen>
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
+            const SizedBox(height: 24),
+            _downloadButton(),
           ],
         ),
       ),
