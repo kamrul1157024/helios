@@ -234,7 +234,8 @@ func TestSecurityInternalPortRefusesBrowsers(t *testing.T) {
 		{"rebound hostname", http.MethodPost, "/internal/device/create", "evil.example:" + port, jsonType, "{}", http.StatusMisdirectedRequest},
 		{"rebound hostname GET", http.MethodGet, "/internal/sessions", "evil.example:" + port, nil, "", http.StatusMisdirectedRequest},
 		{"0.0.0.0", http.MethodGet, "/internal/sessions", "0.0.0.0:" + port, nil, "", http.StatusMisdirectedRequest},
-		{"loopback name, other port", http.MethodGet, "/internal/sessions", "127.0.0.1:1", nil, "", http.StatusMisdirectedRequest},
+		// A forward (ssh -L, socat) lands on another local port and keeps working.
+		{"forwarded port", http.MethodGet, "/internal/health", "127.0.0.1:1", nil, "", http.StatusOK},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

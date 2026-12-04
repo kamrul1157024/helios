@@ -39,34 +39,21 @@ func localOnly(next http.Handler) http.Handler {
 }
 
 // loopbackHost reports whether the Host header names this machine by a
-// loopback name, on the port the request arrived on. A DNS-rebinding page
-// cannot pass it: its Host is its own domain, whatever that resolves to.
+// loopback name. A DNS-rebinding page cannot pass it: its Host is its own
+// domain, whatever that resolves to. The port is not compared, so a forward
+// (ssh -L, socat) that lands on another local port still works; a page cannot
+// choose the name, only the port.
 func loopbackHost(r *http.Request) bool {
-	host, port, err := net.SplitHostPort(r.Host)
+	host, _, err := net.SplitHostPort(r.Host)
 	if err != nil {
-		// No port: only possible on a default port, which this listener is not
-		// on, or from a hand-written request. Judge the name alone.
-		host, port = r.Host, ""
+		host = r.Host
 	}
 	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
-	if !strings.EqualFold(host, "localhost") {
-		ip := net.ParseIP(host)
-		if ip == nil || !ip.IsLoopback() {
-			return false
-		}
-	}
-	if port == "" {
+	if strings.EqualFold(host, "localhost") {
 		return true
 	}
-	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
-	if !ok {
-		return true
-	}
-	_, localPort, err := net.SplitHostPort(local.String())
-	if err != nil {
-		return true
-	}
-	return port == localPort
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // fromBrowser reports whether a browser sent the request on a page's behalf.
