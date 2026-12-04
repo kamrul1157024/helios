@@ -394,7 +394,12 @@ controls do too.
 - **Live e2e:**
   - The real desktop app opens the Desktop view against an isolated daemon,
     clicks in an XFCE window, and checks the pixels in a screenshot.
-  - The phone does the same on the emulator.
+  - The phone page (`/desktop/`) gets a ticket, connects, and draws the
+    desktop in a mobile browser. The phone app does the same on the
+    emulator.
+  - Both run with `HELIOS_E2E_APP=1 test/e2e-desktop/run.sh`, or against any
+    paired daemon with `HELIOS_LIVE_DESKTOP_KEY=<key.json> npx playwright test
+    e2e/desktop-live.spec.ts` in `desktop/`. Without the key they skip.
 - **Security:**
   - A ticket that was already used is refused.
   - A query that names another host or port is ignored.
