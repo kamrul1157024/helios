@@ -324,7 +324,20 @@ func (sh *Shared) EndSession(id string) {
 // Terminated is the archival state, and a session put away must not keep a
 // process. The shells have no other owner — nothing lists them once the
 // session is gone — so leaving them is leaving them for good.
+//
+// Not while a live conversation runs in them. After /clear the session of
+// this name is over, but its host carries the new session's conversation and
+// its shells are the new session's shells.
 func (sh *Shared) stopTerminals(id string) {
+	inUse, err := sh.DB.TerminalInUse(id)
+	if err != nil {
+		log.Printf("terminate: %v", err)
+		return
+	}
+	if inUse {
+		log.Printf("terminate: terminals of %s carry a live session, left running", id)
+		return
+	}
 	if err := sh.Backend.Kill(id); err != nil {
 		log.Printf("terminate: kill terminal for %s: %v", id, err)
 	}

@@ -22,6 +22,21 @@ const orphanGrace = 24 * time.Hour
 // sessionLookup is the part of the store that reconciling reads.
 type sessionLookup interface {
 	GetSession(id string) (*store.Session, error)
+	TerminalInUse(terminalID string) (bool, error)
+}
+
+// inUse reports whether a live conversation still runs in the host named for
+// parent, whatever became of the session of that name. After /clear the old
+// session is terminated and the new one runs on in its host, and the shells
+// opened beside it belong to the new one. Unreadable counts as in use: a
+// lookup that failed is no licence to kill.
+func inUse(db sessionLookup, parent string) bool {
+	used, err := db.TerminalInUse(parent)
+	if err != nil {
+		log.Printf("reconcile: %v", err)
+		return true
+	}
+	return used
 }
 
 // leftover reports whether a terminal has outlived the session that owns it.
@@ -61,7 +76,7 @@ func reconcileHosts(db sessionLookup, be backend.Backend, startedAt func(id stri
 		if at := startedAt(id); !at.IsZero() {
 			age = now.Sub(at)
 		}
-		if !leftover(id, sess, age) {
+		if !leftover(id, sess, age) || inUse(db, parent) {
 			continue
 		}
 		if err := stopLeftover(be, id); err != nil {
@@ -95,11 +110,46 @@ func reapOrphanedShells(db sessionLookup, be backend.Backend) {
 		if sess != nil && (sess.Status != "terminated" || be.Alive(parent)) {
 			continue
 		}
+		if inUse(db, parent) {
+			continue
+		}
 		if err := be.Kill(id); err != nil {
 			log.Printf("reaper: stop shell %s: %v", id, err)
 			continue
 		}
 		log.Printf("reaper: stopped shell %s, whose session is over", id)
+	}
+}
+
+// terminalAliaser is a backend that can run a session in a host named for
+// another session.
+type terminalAliaser interface {
+	Alias(sessionID, hostID string) error
+}
+
+// bindingLister is the part of the store that remembers those sessions.
+type bindingLister interface {
+	TerminalBindings() (map[string]string, error)
+}
+
+// restoreAliases tells the backend again which sessions run in another
+// session's host. The registry rebuilds itself from sidecars, which name only
+// the host, so without this a conversation continued after /clear would have
+// no terminal after a restart.
+func restoreAliases(db bindingLister, be backend.Backend) {
+	aliaser, ok := be.(terminalAliaser)
+	if !ok {
+		return
+	}
+	bindings, err := db.TerminalBindings()
+	if err != nil {
+		log.Printf("terminal: restore bindings: %v", err)
+		return
+	}
+	for sessionID, hostID := range bindings {
+		if err := aliaser.Alias(sessionID, hostID); err != nil {
+			log.Printf("terminal: restore binding: %v", err)
+		}
 	}
 }
 

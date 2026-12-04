@@ -147,3 +147,36 @@ func TestReapOrphanedShells(t *testing.T) {
 		}
 	}
 }
+
+// After /clear the old session is terminated while its host carries the new
+// conversation. Neither the host nor the shells beside it may be stopped: they
+// belong to the live session now.
+func TestReconcileHostsSparesAHostAClearedSessionStillUses(t *testing.T) {
+	db := reconcileStore(t, map[string]string{"old": "terminated", "new": "idle"})
+	if err := db.BindTerminal("new", "old"); err != nil {
+		t.Fatal(err)
+	}
+	be := &evictingBackend{fakeBackend: newFakeBackend("old", terminal.ShellID("old", 1))}
+
+	if n := reconcileHosts(db, be, func(string) time.Time { return time.Now() }, time.Now()); n != 0 {
+		t.Errorf("stopped %d hosts carrying a live session", n)
+	}
+	reapOrphanedShells(db, be)
+	if !be.Alive("old") || !be.Alive(terminal.ShellID("old", 1)) {
+		t.Error("the host or shell of a live session was stopped")
+	}
+}
+
+// Hooks installed before the binding existed report only the reason on the
+// old session. That alone must keep the host.
+func TestReconcileHostsSparesAClearedHostWithoutBinding(t *testing.T) {
+	db := reconcileStore(t, map[string]string{"old": "idle"})
+	if err := db.UpdateSessionStatus("old", "terminated", store.ClearedEvent); err != nil {
+		t.Fatal(err)
+	}
+	be := &evictingBackend{fakeBackend: newFakeBackend("old")}
+
+	if n := reconcileHosts(db, be, func(string) time.Time { return time.Now() }, time.Now()); n != 0 || !be.Alive("old") {
+		t.Errorf("stopped %d hosts; a cleared agent still runs in this one", n)
+	}
+}

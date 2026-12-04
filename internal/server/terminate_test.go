@@ -117,3 +117,22 @@ func TestDeleteStopsAgentAndShells(t *testing.T) {
 		t.Errorf("session still present after delete: %v, %v", sess, err)
 	}
 }
+
+// After /clear the old session's host carries the new conversation. Asking
+// to terminate the old one again must not take the new one with it.
+func TestTerminateSparesAHostALiveSessionRunsIn(t *testing.T) {
+	sh, be := newShellEnv(t)
+	addSession(t, sh, "old", "terminated")
+	addSession(t, sh, "new", "idle")
+	if err := sh.DB.BindTerminal("new", "old"); err != nil {
+		t.Fatal(err)
+	}
+
+	sh.terminateSession(httptest.NewRecorder(), "old")
+	srv := &PublicServer{shared: sh}
+	srv.handleDeleteSession(httptest.NewRecorder(), httptest.NewRequest(http.MethodDelete, "/api/sessions/old", nil))
+
+	if len(be.killed) != 0 || len(be.shellsKilled) != 0 {
+		t.Errorf("stopped a live session's terminals: killed = %v, shells = %v", be.killed, be.shellsKilled)
+	}
+}

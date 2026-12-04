@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	claude "github.com/kamrul1157024/helios/internal/provider/claude"
 	"github.com/kamrul1157024/helios/internal/terminal"
 )
 
@@ -46,6 +47,7 @@ type hostPIDs struct{ host, child int }
 // session's ptyhost, agent and shells are gone, the daemon holds no zombies,
 // and an idle session is untouched throughout — including across a restart,
 // which is where a terminated session that kept its agent is finally settled.
+// A host that /clear handed to a new session is that session's, and survives.
 func TestE2ESessionsLeaveNoProcesses(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the binary and runs a daemon")
@@ -55,27 +57,36 @@ func TestE2ESessionsLeaveNoProcesses(t *testing.T) {
 	e.pair()
 
 	idle, ended, deleted := e.newSession(), e.newSession(), e.newSession()
-	cleared, restarted := e.newSession(), e.newSession()
+	cleared, restarted, kept := e.newSession(), e.newSession(), e.newSession()
 	e.patchStatus(idle, "idle")
 	idleShell, endedShell, deletedShell := e.openShell(idle), e.openShell(ended), e.openShell(deleted)
+	keptShell := e.openShell(kept)
 
 	e.post(e.internal+"/internal/sessions/"+ended.id+"/terminate", nil, http.StatusOK)
 	e.request(http.MethodDelete, "/api/sessions/"+deleted.id, http.StatusOK)
 	// The agent's exit hook files these as terminated while the fake agent
-	// runs on, which is what /clear does to a real one.
-	e.sessionEnd(cleared.id)
-	e.sessionEnd(restarted.id)
+	// runs on: an agent that reports its end and does not exit.
+	e.sessionEnd(cleared.id, "")
+	e.sessionEnd(restarted.id, "")
 	e.post(e.internal+"/internal/sessions/"+cleared.id+"/terminate", nil, http.StatusConflict)
+	// /clear: the old session ends and a new one reports in from its host.
+	next := kept.id + "-next"
+	e.sessionEnd(kept.id, "clear")
+	e.sessionStart(next, kept.id)
+	e.post(e.internal+"/internal/sessions/"+kept.id+"/terminate", nil, http.StatusConflict)
 
 	for _, gone := range []hostPIDs{ended.pids, deleted.pids, cleared.pids, endedShell, deletedShell} {
 		e.waitGone(gone)
 	}
-	e.assertAlive(idle.pids, idleShell, restarted.pids)
+	e.assertAlive(idle.pids, idleShell, restarted.pids, kept.pids, keptShell)
 	e.assertNoZombies()
 
 	e.restartDaemon()
 	e.waitGone(restarted.pids)
-	e.assertAlive(idle.pids, idleShell)
+	// Give reconciling time to act on anything it wrongly took for a leftover.
+	time.Sleep(2 * time.Second)
+	e.assertAlive(idle.pids, idleShell, kept.pids, keptShell)
+	e.assertTerminal(next)
 	e.assertNoZombies()
 }
 
@@ -219,9 +230,52 @@ func (e *leakEnv) patchStatus(s liveSession, status string) {
 	e.send(http.MethodPatch, e.internal+"/internal/sessions/"+s.id, map[string]any{"status": status}, "", http.StatusOK, nil)
 }
 
-func (e *leakEnv) sessionEnd(id string) {
+func (e *leakEnv) sessionEnd(id, reason string) {
 	e.t.Helper()
-	e.post(e.internal+"/hooks/claude/session/end", map[string]any{"session_id": id, "cwd": e.home}, http.StatusOK)
+	body := map[string]any{"session_id": id, "cwd": e.home, "reason": reason}
+	e.post(e.internal+"/hooks/claude/session/end", body, http.StatusOK)
+}
+
+// sessionStart reports a session in from the host named host, with the header
+// the installed hook sends.
+func (e *leakEnv) sessionStart(id, host string) {
+	e.t.Helper()
+	req, err := http.NewRequest(http.MethodPost, e.internal+"/hooks/claude/session/start",
+		strings.NewReader(fmt.Sprintf(`{"session_id":%q,"cwd":%q,"source":"clear"}`, id, e.home)))
+	if err != nil {
+		e.t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(claude.TerminalHeader, host)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatalf("session start: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		e.t.Fatalf("session start = %d", resp.StatusCode)
+	}
+}
+
+// assertTerminal fails unless the daemon reports a terminal for a session.
+func (e *leakEnv) assertTerminal(id string) {
+	e.t.Helper()
+	var out struct {
+		Sessions []struct {
+			SessionID string  `json:"session_id"`
+			Terminal  *string `json:"terminal"`
+		} `json:"sessions"`
+	}
+	e.send(http.MethodGet, e.internal+"/internal/sessions", nil, "", http.StatusOK, &out)
+	for _, s := range out.Sessions {
+		if s.SessionID == id {
+			if s.Terminal == nil || *s.Terminal == "" {
+				e.t.Errorf("session %s has no terminal after the restart", id)
+			}
+			return
+		}
+	}
+	e.t.Errorf("session %s not listed", id)
 }
 
 // exists reports whether pid still has a process entry. A zombie still has
