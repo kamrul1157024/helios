@@ -90,7 +90,10 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
+          # Pinned: Flutter 3.50 needs AGP 9, which the file_picker 11 plugin
+          # does not build under. Move this with that upgrade.
           channel: stable
+          flutter-version: 3.47.7
 
       - name: Install Flutter dependencies
         run: cd mobile && flutter pub get
