@@ -218,6 +218,14 @@ func startDaemon(cfg *Config) error {
 	claude.SetBackend(term)
 	codex.SetBackend(term)
 
+	// In the background: a host that ignores its SIGTERM holds each stop for
+	// seconds, and nothing at start has to wait for leftovers to go.
+	go func() {
+		if n := reconcileHosts(db, term, sidecarStartedAt(HeliosDir()), time.Now()); n > 0 {
+			log.Printf("terminal: stopped %d host(s) whose session is over", n)
+		}
+	}()
+
 	// Discover existing Claude sessions from transcript files
 	go provider.DiscoverAll(db)
 
