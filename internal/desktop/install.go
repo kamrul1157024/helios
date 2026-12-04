@@ -344,8 +344,21 @@ func (in *Installer) xrdpConfigDone(ctx context.Context) (bool, error) {
 			return false, nil
 		}
 	}
+	return in.polkitRuleDone(), nil
+}
+
+// polkitRuleDone reports whether the colord rule is in place. On Ubuntu 26.04
+// /etc/polkit-1/rules.d is root:polkitd 0750, so the user cannot read the rule
+// Helios wrote there. A rule that cannot be read counts as done: it only
+// silences a colour-profile prompt, and calling the whole install undone for
+// it made every daemon start re-run step 2 and restart xrdp-sesman, which
+// orphans the live session and leaves each new viewer a black screen.
+func (in *Installer) polkitRuleDone() bool {
 	raw, err := in.Sys.ReadFile(in.polkitPath())
-	return err == nil && string(raw) == in.polkitRule(), nil
+	if errors.Is(err, os.ErrPermission) {
+		return true
+	}
+	return err == nil && string(raw) == in.polkitRule()
 }
 
 func (in *Installer) configureXRDP(ctx context.Context) error {
@@ -362,10 +375,12 @@ func (in *Installer) configureXRDP(ctx context.Context) error {
 		}
 		edited[e.path] = setINIKey(edited[e.path], e.section, e.key, e.value)
 	}
+	changed := false
 	for _, path := range []string{xrdpINI, sesmanINI} {
 		if edited[path] == original[path] {
 			continue
 		}
+		changed = true
 		// The first install keeps the file as the package left it, which is
 		// what --uninstall puts the keys back to.
 		if !fileExists(in.Sys, path+backupExt) {
@@ -377,12 +392,19 @@ func (in *Installer) configureXRDP(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := in.Sys.WriteRootFile(ctx, in.polkitPath(), []byte(in.polkitRule()), 0o644); err != nil {
-		return err
+	if !in.polkitRuleDone() {
+		if err := in.Sys.WriteRootFile(ctx, in.polkitPath(), []byte(in.polkitRule()), 0o644); err != nil {
+			return err
+		}
 	}
-	in.mu.Lock()
-	in.configChanged = true
-	in.mu.Unlock()
+	// Only an edit xrdp reads at start calls for the restart in step 6. A
+	// restart of xrdp-sesman forgets the running session, so it must never
+	// happen for nothing.
+	if changed {
+		in.mu.Lock()
+		in.configChanged = true
+		in.mu.Unlock()
+	}
 	return nil
 }
 
@@ -528,9 +550,16 @@ func (in *Installer) start(ctx context.Context) error {
 		if _, err := in.Sys.Root(ctx, "systemctl", "enable", "xrdp", "xrdp-sesman"); err != nil {
 			return err
 		}
-		// A restart, not a start: step 2 may have just changed the port, and
-		// a running xrdp only reads it at start.
-		if out, err := in.Sys.Root(ctx, "systemctl", "restart", "xrdp-sesman", "xrdp"); err != nil {
+		// A restart only when step 2 changed a file xrdp reads at start: a
+		// restarted sesman forgets every running session. Otherwise xrdp was
+		// just not running, and a start leaves any live session alone.
+		in.mu.Lock()
+		verb := "start"
+		if in.configChanged {
+			verb = "restart"
+		}
+		in.mu.Unlock()
+		if out, err := in.Sys.Root(ctx, "systemctl", verb, "xrdp-sesman", "xrdp"); err != nil {
 			journal, _ := in.Sys.Run(ctx, "journalctl", "-u", "xrdp", "-n", "5", "--no-pager")
 			return fail("xrdp did not start.", fmt.Errorf("%w\n%s%s", err, out, journal))
 		}
