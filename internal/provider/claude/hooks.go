@@ -910,6 +910,7 @@ func handleSessionStart(ctx *provider.HookContext, w http.ResponseWriter, r *htt
 		model = &input.Model
 	}
 
+	bindTerminal(ctx, input.SessionID, r.Header.Get(TerminalHeader))
 	handle := ""
 	if ctx.Terminal != nil {
 		handle, _ = ctx.Terminal.Handle(input.SessionID)
@@ -929,6 +930,11 @@ func handleSessionStart(ctx *provider.HookContext, w http.ResponseWriter, r *htt
 		LastEvent:      strPtr("SessionStart"),
 	}
 	ctx.DB.UpsertSession(sess)
+	if host := r.Header.Get(TerminalHeader); host != "" && host != input.SessionID {
+		if err := ctx.DB.BindTerminal(input.SessionID, host); err != nil {
+			log.Printf("hook: %v", err)
+		}
+	}
 	updateSessionPermissionMode(ctx, &input)
 
 	// Relabel the terminal now that the session is registered.
@@ -983,7 +989,16 @@ func handleSessionEnd(ctx *provider.HookContext, w http.ResponseWriter, r *http.
 		return
 	}
 
-	ctx.DB.UpdateSessionStatus(input.SessionID, "terminated", "SessionEnd")
+	// /clear ends the conversation, not the agent: it carries on in the same
+	// terminal under a new id. Saying so is what keeps the host from being
+	// taken for a leftover of a terminated session.
+	event := "SessionEnd"
+	if input.Reason == "clear" {
+		event = store.ClearedEvent
+	}
+	if err := ctx.DB.UpdateSessionStatus(input.SessionID, "terminated", event); err != nil {
+		log.Printf("hook: mark %s terminated: %v", input.SessionID, err)
+	}
 	ctx.Notify("session_status", map[string]interface{}{
 		"session_id": input.SessionID,
 		"status":     "terminated",
@@ -1002,6 +1017,28 @@ func handleSessionEnd(ctx *provider.HookContext, w http.ResponseWriter, r *http.
 }
 
 // ==================== Helpers ====================
+
+// terminalAliaser is a backend that can run a session in a host named for
+// another session.
+type terminalAliaser interface {
+	Alias(sessionID, hostID string) error
+}
+
+// bindTerminal tells the backend that a session runs in the host named host,
+// when that is not the session's own. /clear is how that happens: the agent
+// keeps its terminal and reports in under a new id.
+func bindTerminal(ctx *provider.HookContext, sessionID, host string) {
+	if host == "" || host == sessionID {
+		return
+	}
+	aliaser, ok := ctx.Terminal.(terminalAliaser)
+	if !ok {
+		return
+	}
+	if err := aliaser.Alias(sessionID, host); err != nil {
+		log.Printf("hook: bind %s to terminal %s: %v", sessionID, host, err)
+	}
+}
 
 // decisionTimeout is how long a blocking hook waits for a human to answer on
 // some surface. Every blocking hook uses it, and the CLI's own hook timeout is

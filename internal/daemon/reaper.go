@@ -29,6 +29,7 @@ func reapStaleSessions(db *store.Store, be backend.Backend, sse *server.SSEBroad
 		})
 		log.Printf("reaper: session %s went cold (terminal died)", sessionID)
 	}
+	reapOrphanedShells(db, be)
 
 	// Backfill last_user_message from transcripts.
 	sessions, err := db.ListSessions()

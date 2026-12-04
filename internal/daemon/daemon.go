@@ -133,8 +133,8 @@ func withDesktopEnv(env, desktopEnv map[string]string) map[string]string {
 }
 
 func startDaemon(cfg *Config) error {
-	if err := os.MkdirAll(HeliosDir(), 0755); err != nil {
-		return fmt.Errorf("create helios dir: %w", err)
+	if err := ensureHeliosDir(); err != nil {
+		return err
 	}
 
 	// Set up logs directory and daemon log file
@@ -217,6 +217,15 @@ func startDaemon(cfg *Config) error {
 	// Give the claude action handlers access to session terminals
 	claude.SetBackend(term)
 	codex.SetBackend(term)
+
+	// In the background: a host that ignores its SIGTERM holds each stop for
+	// seconds, and nothing at start has to wait for leftovers to go.
+	restoreAliases(db, term)
+	go func() {
+		if n := reconcileHosts(db, term, sidecarStartedAt(HeliosDir()), time.Now()); n > 0 {
+			log.Printf("terminal: stopped %d host(s) whose session is over", n)
+		}
+	}()
 
 	// Discover existing Claude sessions from transcript files
 	go provider.DiscoverAll(db)

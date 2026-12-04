@@ -185,10 +185,12 @@ func (s *PublicServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 		// version it can read before pairing costs no extra request. A client
 		// updating itself is only half the job — the daemon is what runs the
 		// sessions, and until now nothing said which machines were behind.
-		"version":     version.Current,
-		"sse_clients": s.shared.SSE.ClientCount(),
-		"pending":     s.shared.Mgr.PendingCount(),
-		"terminal":    s.shared.Backend.Status(),
+		//
+		// Nothing more than that: anyone who has the tunnel URL can call this,
+		// and how many viewers are connected, how many prompts wait and how many
+		// terminals are warm say when the host is in use. The internal health
+		// route still reports them to the CLI.
+		"version": version.Current,
 	})
 }
 
@@ -222,6 +224,9 @@ func (s *PublicServer) handleRevokeDevice(w http.ResponseWriter, r *http.Request
 	})
 }
 
+// maxPairBody bounds POST /api/auth/pair.
+const maxPairBody = 16 << 10
+
 // handlePair registers a device using a one-time pairing token.
 // The device sends its self-generated kid (UUID), public key, and the pairing token from the QR.
 func (s *PublicServer) handlePair(w http.ResponseWriter, r *http.Request) {
@@ -230,6 +235,9 @@ func (s *PublicServer) handlePair(w http.ResponseWriter, r *http.Request) {
 		KID       string `json:"kid"`
 		PublicKey string `json:"public_key"`
 	}
+	// The one body an unauthenticated caller can make the daemon read. A
+	// pairing request is three short strings.
+	r.Body = http.MaxBytesReader(w, r.Body, maxPairBody)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Token == "" || req.KID == "" || req.PublicKey == "" {
 		jsonError(w, "missing token, kid, or public_key", http.StatusBadRequest)
 		return
@@ -763,6 +771,11 @@ func (sh *Shared) terminateSession(w http.ResponseWriter, id string) {
 	}
 
 	if session.Status == "terminated" {
+		// Still reaped. The agent's own exit hook files a session as terminated
+		// without touching its terminal, and an agent that reports its end and
+		// runs on would otherwise be beyond reach of the one control that names
+		// it.
+		sh.stopTerminals(id)
 		jsonResponse(w, http.StatusConflict, map[string]interface{}{
 			"success": false, "error": "session_terminated",
 		})
@@ -956,11 +969,10 @@ func (s *PublicServer) handleDeleteSession(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// The shells opened beside it have no owner once the session is gone, and
-	// nothing left to list them: they would run until the machine rebooted.
-	if runner, ok := s.shared.shells(); ok {
-		runner.KillShells(id)
-	}
+	// The agent and the shells opened beside it have no owner once the session
+	// is gone, and nothing left to list them: they would run until the machine
+	// rebooted.
+	s.shared.stopTerminals(id)
 
 	s.shared.SSE.Broadcast(SSEEvent{
 		Type: "session_deleted",

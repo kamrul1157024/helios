@@ -52,8 +52,15 @@ type overlayNotifier interface {
 	OnOverlayInput(fn func(sessionID string, keys []byte))
 }
 
+// readHeaderTimeout bounds how long a connection may take to send its request
+// headers, which is what a slowloris client stretches out.
+const (
+	readHeaderTimeout = 10 * time.Second
+	idleTimeout       = 2 * time.Minute
+)
+
 // InternalServer handles hooks (Claude) and admin API (CLI).
-// Binds to 127.0.0.1 only. No auth required.
+// Binds to 127.0.0.1 only. No auth, but browsers are refused: see localOnly.
 type InternalServer struct {
 	httpServer *http.Server
 	shared     *Shared
@@ -191,8 +198,9 @@ func NewInternalServer(port int, shared *Shared) *InternalServer {
 	mux.Handle("/mcp", mcp.New(shared.DB, shared, shared, featureflag.MCP()))
 
 	s.httpServer = &http.Server{
-		Addr:    fmt.Sprintf("127.0.0.1:%d", port),
-		Handler: mux,
+		Addr:              fmt.Sprintf("127.0.0.1:%d", port),
+		Handler:           localOnly(mux),
+		ReadHeaderTimeout: readHeaderTimeout,
 	}
 
 	return s
@@ -382,6 +390,12 @@ func NewPublicServer(bind string, port int, shared *Shared) *PublicServer {
 	s.httpServer = &http.Server{
 		Addr:    net.JoinHostPort(bind, strconv.Itoa(port)),
 		Handler: globalLimiter.middleware(mux),
+		// Headers only. The SSE stream and the terminal and desktop sockets are
+		// long-lived by design, so a body or write deadline would cut them;
+		// a client that never finishes its headers is what holds a connection
+		// open for nothing.
+		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 
 	return s

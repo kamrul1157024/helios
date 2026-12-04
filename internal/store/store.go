@@ -316,6 +316,10 @@ func (s *Store) migrate() error {
 			`ALTER TABLE sessions ADD COLUMN fork_workspace TEXT NOT NULL DEFAULT ''`},
 		{"create_sessions_forked_from_index",
 			`CREATE INDEX IF NOT EXISTS idx_sessions_forked_from ON sessions(forked_from)`},
+		// The terminal a session runs in when it is not its own. /clear starts
+		// a new conversation in the host the old one was named for, so the
+		// host id and the session id part ways.
+		{"add_sessions_terminal_id", `ALTER TABLE sessions ADD COLUMN terminal_id TEXT NOT NULL DEFAULT ''`},
 	}
 
 	for _, cm := range columnMigrations {

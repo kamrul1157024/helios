@@ -2,6 +2,7 @@ package server
 
 import (
 	_ "embed"
+	"html"
 	"net/http"
 	"strings"
 )
@@ -15,6 +16,7 @@ func handleLanding(w http.ResponseWriter, r *http.Request) {
 	page := renderLanding(latestRelease.get(r.Context()))
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	setPageHeaders(w.Header(), landingCSP)
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte(page))
 }
@@ -25,7 +27,7 @@ func handleLanding(w http.ResponseWriter, r *http.Request) {
 func renderLanding(tag string) string {
 	version := ""
 	if tag != "" {
-		version = " · " + strings.TrimPrefix(tag, "v")
+		version = " · " + html.EscapeString(strings.TrimPrefix(tag, "v"))
 	}
 
 	// The daemon's own path rather than github.com: Android gives a github.com

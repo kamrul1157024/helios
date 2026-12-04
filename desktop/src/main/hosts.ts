@@ -7,6 +7,7 @@ import path from 'node:path'
 import { ApiClient } from './api.ts'
 import { EventStream } from './sse.ts'
 import { generateDeviceKey, publicKeyBase64, type DeviceKey } from './keys.ts'
+import { writePrivateFile } from './private-file.ts'
 import type { HostConnectionState, HostRecord, HostStatus } from '../shared/models.ts'
 
 /** The daemon's no-auth admin API, which only ever listens on loopback. */
@@ -232,7 +233,7 @@ export class HostRegistry extends EventEmitter {
     ]
     fs.mkdirSync(path.dirname(this.file), { recursive: true })
     // The seed is in here in the clear, so the mode is the only guard on it.
-    fs.writeFileSync(this.file, JSON.stringify(stored, null, 2), { mode: 0o600 })
+    writePrivateFile(this.file, JSON.stringify(stored, null, 2))
   }
 
 }
