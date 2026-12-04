@@ -72,10 +72,14 @@ func (l *ipRateLimiter) cleanup() {
 //
 // Every tunnel provider proxies from loopback, so RemoteAddr alone is
 // 127.0.0.1 for all remote callers and collapses a per-IP limit into a single
-// global bucket. X-Forwarded-For carries the real client, but it is
-// attacker-controlled, so it is honoured only when the immediate peer is
-// loopback — i.e. a local reverse proxy. A direct remote client cannot then
-// spoof its own bucket.
+// global bucket. X-Forwarded-For carries the real client, so it is honoured
+// when the immediate peer is loopback — a local tunnel agent — and never from
+// a direct remote peer.
+//
+// Only the right-most entry counts. Each proxy appends the address it saw, so
+// the last entry is the one the tunnel wrote, and everything to its left came
+// from the client, who can put anything there. Reading the left-most entry let
+// a caller pick a fresh bucket for every request.
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -86,22 +90,40 @@ func clientIP(r *http.Request) string {
 	if peer == nil || !peer.IsLoopback() {
 		return host
 	}
-
-	forwarded := r.Header.Get("X-Forwarded-For")
-	if forwarded == "" {
-		return host
-	}
-	first := strings.TrimSpace(strings.Split(forwarded, ",")[0])
-	if ip := net.ParseIP(first); ip != nil {
-		return ip.String()
+	if ip := lastForwarded(r.Header.Values("X-Forwarded-For")); ip != "" {
+		return ip
 	}
 	return host
 }
 
+// lastForwarded returns the right-most address across every X-Forwarded-For
+// line, or "" when that entry is missing or is not an IP. A repeated header is
+// one list in order, so its last line holds the entry the nearest proxy added.
+func lastForwarded(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	parts := strings.Split(lines[len(lines)-1], ",")
+	if ip := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); ip != nil {
+		return ip.String()
+	}
+	return ""
+}
+
 func (l *ipRateLimiter) middleware(next http.Handler) http.Handler {
+	return limitRequests(l, nil, next)
+}
+
+// globalKey is the one bucket of a limiter used as a cap across all callers.
+const globalKey = "*"
+
+// limitRequests answers 429 once the caller's own bucket is spent, or once all
+// callers together have spent the global one. The global cap is the backstop
+// for a tunnel that forwards an address its clients can choose: whatever
+// bucket a caller lands in, the total stays bounded. A nil global means none.
+func limitRequests(perIP, global *ipRateLimiter, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip := clientIP(r)
-		if !l.allow(ip) {
+		if !perIP.allow(clientIP(r)) || (global != nil && !global.allow(globalKey)) {
 			w.Header().Set("Retry-After", "60")
 			jsonError(w, "rate limit exceeded", http.StatusTooManyRequests)
 			return
