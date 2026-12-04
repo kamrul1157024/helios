@@ -4994,6 +4994,26 @@ b.match {
   cursor: zoom-out;
 }
 
+/* A video or a sound, played where the file would be read (spec 67). */
+.ws-media {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--surface-container);
+}
+
+.ws-media video {
+  max-width: 100%;
+  max-height: 100%;
+  background: #000;
+}
+
+.ws-media audio {
+  width: min(560px, 100%);
+}
+
 .ws-blank {
   flex: 1;
   display: grid;
@@ -7680,7 +7700,8 @@ hr {
   color: var(--syn-string);
 }
 
-.file-icon.ft-image {
+.file-icon.ft-image,
+.file-icon.ft-media {
   color: var(--syn-type);
 }
 

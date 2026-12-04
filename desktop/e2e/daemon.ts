@@ -173,7 +173,100 @@ export function addCommit(commit: { sha: string; subject: string; files: CommitF
 }
 
 /** Back to a daemon with nothing touched, a clean tree and no history, for the next test. */
+/**
+ * Files held as bytes, for the media tests (spec 67): what they hold, what the
+ * raw read calls them, and the tree rows that make them visible. Kept apart
+ * from the text files, which are strings with a revision.
+ */
+interface HeldBinary {
+  bytes: Buffer
+  type: string
+  /** Answers a read that does not stream with the daemon's 413, as a file
+   *  over its 10 MB limit does. */
+  oversize: boolean
+}
+
+const BINARIES = new Map<string, HeldBinary>()
+const SEEDED_ROWS: { dir: string; path: string }[] = []
+const RANGES: string[] = []
+const RAW_QUERIES: URLSearchParams[] = []
+
+/** Puts a binary file in the tree, served with Range support. */
+export function seedBinary(path: string, bytes: Buffer, type: string, oversize = false): void {
+  BINARIES.set(path, { bytes, type, oversize })
+  const dir = path.slice(0, path.lastIndexOf('/'))
+  const rows = TREES[dir] ?? []
+  TREES[dir] = rows
+  rows.push({ ...file(dir, path.slice(dir.length + 1)), size: bytes.length })
+  SEEDED_ROWS.push({ dir, path })
+}
+
+/** Every Range header a raw read of a binary was asked with, in order. */
+export function rangesAsked(): string[] {
+  return [...RANGES]
+}
+
+/** The query string of every raw read of a binary, in order. */
+export function rawQueries(): URLSearchParams[] {
+  return [...RAW_QUERIES]
+}
+
+function resetBinaries(): void {
+  for (const { dir, path } of SEEDED_ROWS) {
+    TREES[dir] = (TREES[dir] ?? []).filter((entry) => entry.path !== path)
+  }
+  SEEDED_ROWS.length = 0
+  BINARIES.clear()
+  RANGES.length = 0
+  RAW_QUERIES.length = 0
+}
+
+/**
+ * Answers a raw read of a binary the way the daemon's http.ServeContent does:
+ * the whole file, or one `bytes=` range of it with a 206.
+ */
+function serveBinary(req: http.IncomingMessage, res: http.ServerResponse, url: URL, held: HeldBinary): void {
+  RAW_QUERIES.push(new URLSearchParams(url.searchParams))
+  const size = held.bytes.length
+  const streams = url.searchParams.get('stream') === '1' || url.searchParams.get('download') === '1'
+  if (held.oversize && !streams) {
+    const limit = 10 * 1024 * 1024
+    res.writeHead(413, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ error: 'file_too_large', code: 'too_large', size: limit + size, limit }))
+    return
+  }
+  const headers: Record<string, string> = {
+    'Content-Type': held.type,
+    'Accept-Ranges': 'bytes',
+    ETag: `W/"${size}-1"`,
+    'X-Helios-Size': String(size),
+    'X-Helios-Encoding': 'binary',
+  }
+  if (url.searchParams.get('download') === '1') headers['Content-Disposition'] = 'attachment'
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
+  if (!range) {
+    res.writeHead(200, { ...headers, 'Content-Length': String(size) })
+    res.end(held.bytes)
+    return
+  }
+  RANGES.push(req.headers.range ?? '')
+  const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]))
+  const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
+  if (start >= size || start > end) {
+    res.writeHead(416, { 'Content-Range': `bytes */${size}` })
+    res.end()
+    return
+  }
+  res.writeHead(206, {
+    ...headers,
+    'Content-Length': String(end - start + 1),
+    'Content-Range': `bytes ${start}-${end}/${size}`,
+  })
+  res.end(held.bytes.subarray(start, end + 1))
+}
+
 export function resetFiles(): void {
+  resetBinaries()
   for (const key of Object.keys(TOUCHED)) delete TOUCHED[key]
   for (const key of Object.keys(GIT_DIFFS)) delete GIT_DIFFS[key]
   for (const key of Object.keys(COMMIT_FILES)) delete COMMIT_FILES[key]
@@ -716,6 +809,11 @@ export async function startDaemon(): Promise<StubDaemon> {
       if (!fastFiles) {
         res.writeHead(404, { 'Content-Type': 'text/plain' })
         res.end('404 page not found')
+        return
+      }
+      const binary = BINARIES.get(target)
+      if (binary) {
+        serveBinary(req, res, url, binary)
         return
       }
       if (missing.has(target)) {

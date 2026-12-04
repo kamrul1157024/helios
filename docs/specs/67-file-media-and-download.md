@@ -27,6 +27,7 @@ Old clients get the same answers as before.
 | Range | No `Accept-Ranges`. No `206`. | A media element cannot seek, and must download all bytes before it starts. |
 | Content type | `mime.TypeByExtension` only. | The answer comes from the host's MIME table. `.mkv` is unknown on many hosts, and macOS has a short table. |
 | Script in a raw URL | No `X-Content-Type-Options` and no CSP. | A raw HTML or SVG file that a browser opens directly runs its scripts in the daemon's origin. |
+| Desktop images | The panel draws a raw-read image from a `blob:` URL (spec 65, 2.2). The window CSP has no `blob:` in `img-src`. | Every image from a current daemon draws as a broken image. This is the reported "images do not work". |
 | Desktop kinds | `image`, `html`, `text` (`filetype.ts:28`). | A video opens as "Binary file — not shown". |
 | Desktop auth | The renderer has no network. The main process holds the device key. | `<video src>` in the renderer cannot carry a bearer token. |
 | Download | No action on either client. | To get a file, a person must use `scp` or a terminal. |
@@ -179,6 +180,10 @@ Both point at the scheme URL. Chromium sends `Range` requests itself when the
 user seeks. A media tab does not call `fileContentQuery`, so the panel never
 reads a 1 GB video into the cache. **Reload** adds a new nonce to the URL.
 
+The window CSP adds `blob:` to `img-src`. The panel makes the blob itself from
+bytes it read over IPC, so this opens no new source. This one change makes
+every image draw again.
+
 An image that the content read refuses with `too_large` falls back to an
 `<img>` on the scheme URL. A small image keeps today's path. That path is cached,
 and it follows `file_changed` events.
@@ -257,7 +262,10 @@ and the header filter that picks what main passes through.
 Desktop, Playwright (`desktop/e2e/files-media.spec.ts`), against the stub
 daemon with Range support:
 
-- Open a PNG, and see its pixel size.
+- Open a PNG, and see its pixel size. This test failed before the `blob:`
+  change.
+- Open a PNG that the stub refuses with `413`, and see it draw through the
+  scheme.
 - Open a small WebM (made with ffmpeg and committed), play it, seek, and see
   `currentTime` move. The stub records a `Range` request.
 - Download a file. The save dialog is stubbed in main. The bytes on disk match.

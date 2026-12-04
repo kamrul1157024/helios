@@ -337,6 +337,7 @@ const FILE_MARKS: Record<IconKind, JSX.Element | null> = {
       <path d="M7.5 18l3-3 2 2 2.5-3 1.5 4" />
     </>
   ),
+  media: <path d="M10 11.5v6l5-3z" />,
   shell: <path d="M8.5 12.5l2 2-2 2M12.5 17h3" />,
   config: (
     <>
@@ -396,6 +397,16 @@ export function Wrap({ className = '' }: { className?: string }): JSX.Element {
     <svg className={`ui-icon ${className}`.trim()} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
       <path d="M4 6.5h16M4 17.5h6M4 12h13a3 3 0 010 6h-3.5" />
       <path d="M15.5 16l-2 2 2 2" />
+    </svg>
+  )
+}
+
+/** An arrow down onto a tray: save a copy here. */
+export function Download({ className = '' }: { className?: string }): JSX.Element {
+  return (
+    <svg className={`ui-icon ${className}`.trim()} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M12 4.5v10M7.5 10.5l4.5 4.5 4.5-4.5" />
+      <path d="M5 16.5v2a1.5 1.5 0 001.5 1.5h11a1.5 1.5 0 001.5-1.5v-2" />
     </svg>
   )
 }

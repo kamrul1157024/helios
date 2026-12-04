@@ -24,8 +24,37 @@ const IMAGE_MIME: Record<string, string> = {
 
 const HTML_EXTENSIONS = new Set(['html', 'htm', 'xhtml'])
 
-/** How a file is shown: as a picture, as a page, or as text in the editor. */
-export type FileKind = 'image' | 'html' | 'text'
+/**
+ * Formats a media element may be asked to play (spec 67). The same table the
+ * daemon serves them under, so the element is told what the bytes are. Whether
+ * Chromium can decode a given file is its own business: one it cannot shows
+ * the element's error, and the download still works.
+ */
+const VIDEO_MIME: Record<string, string> = {
+  m4v: 'video/mp4',
+  mkv: 'video/x-matroska',
+  mov: 'video/quicktime',
+  mp4: 'video/mp4',
+  ogv: 'video/ogg',
+  webm: 'video/webm',
+}
+
+const AUDIO_MIME: Record<string, string> = {
+  aac: 'audio/aac',
+  flac: 'audio/flac',
+  m4a: 'audio/mp4',
+  mp3: 'audio/mpeg',
+  oga: 'audio/ogg',
+  ogg: 'audio/ogg',
+  opus: 'audio/ogg',
+  wav: 'audio/wav',
+}
+
+/**
+ * How a file is shown: as a picture, as a page, played, or as text in the
+ * editor.
+ */
+export type FileKind = 'image' | 'html' | 'video' | 'audio' | 'text'
 
 /** Lowercased, and empty for a dotfile or a name with no dot in it. */
 export function extensionOf(path: string): string {
@@ -43,9 +72,24 @@ export function isHtmlPath(path: string): boolean {
   return HTML_EXTENSIONS.has(extensionOf(path))
 }
 
+export function isVideoPath(path: string): boolean {
+  return extensionOf(path) in VIDEO_MIME
+}
+
+export function isAudioPath(path: string): boolean {
+  return extensionOf(path) in AUDIO_MIME
+}
+
+/** Played, not read: never fetched whole into the cache. */
+export function isMediaPath(path: string): boolean {
+  return isVideoPath(path) || isAudioPath(path)
+}
+
 export function kindOf(path: string): FileKind {
   if (isImagePath(path)) return 'image'
   if (isHtmlPath(path)) return 'html'
+  if (isVideoPath(path)) return 'video'
+  if (isAudioPath(path)) return 'audio'
   return 'text'
 }
 
@@ -56,6 +100,8 @@ export function kindOf(path: string): FileKind {
 export function mimeForPath(path: string): string {
   const extension = extensionOf(path)
   if (extension in IMAGE_MIME) return IMAGE_MIME[extension] as string
+  if (extension in VIDEO_MIME) return VIDEO_MIME[extension] as string
+  if (extension in AUDIO_MIME) return AUDIO_MIME[extension] as string
   if (HTML_EXTENSIONS.has(extension)) return 'text/html'
   if (extension === 'css') return 'text/css'
   return 'application/octet-stream'
@@ -80,6 +126,7 @@ export type IconKind =
   | 'data'
   | 'doc'
   | 'image'
+  | 'media'
   | 'shell'
   | 'config'
   | 'lock'
@@ -117,6 +164,7 @@ export function iconKindOf(path: string): IconKind {
   const named = ICON_BY_NAME[name]
   if (named) return named
   if (isImagePath(path)) return 'image'
+  if (isMediaPath(path)) return 'media'
   const extension = extensionOf(path)
   const byExtension = ICON_BY_EXTENSION[extension]
   if (byExtension) return byExtension
