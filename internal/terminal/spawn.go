@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,11 +12,14 @@ import (
 
 // SpawnHost starts a detached `helios ptyhost` for a session.
 //
-// It mirrors the daemon's own self-daemonize pattern — Setsid, Start, Release
-// — so the host becomes its own session leader and outlives whatever spawned
-// it. That is the whole point of a separate process: restarting the daemon
-// must not SIGHUP live agent sessions, which is a failure mode tmux avoided
-// only by being a separate server.
+// Setsid makes the host its own session leader, so it outlives whatever
+// spawned it. That is the whole point of a separate process: restarting the
+// daemon must not SIGHUP live agent sessions, which is a failure mode tmux
+// avoided only by being a separate server.
+//
+// The host is waited on, not released. Setsid already detaches it; a released
+// child that exits while its parent lives is a zombie for the parent's whole
+// lifetime, and a daemon that runs for weeks collected hundreds of them.
 //
 // Empty argv resumes the session's agent; otherwise argv is executed as given.
 // The host runs it directly rather than through a shell, so the caller's
@@ -58,10 +62,22 @@ func SpawnHost(heliosDir, sessionID, cwd string, argv []string, env map[string]s
 		}
 		cmd.Dir = cwd
 	}
+	return startReaped(cmd)
+}
+
+// startReaped starts cmd and waits for it in the background, so the kernel can
+// release its process entry the moment it exits. If this process exits first,
+// the child is reparented and nothing is lost.
+func startReaped(cmd *exec.Cmd) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start ptyhost: %w", err)
 	}
-	return cmd.Process.Release()
+	go func() {
+		if err := cmd.Wait(); err != nil {
+			log.Printf("terminal: ptyhost %d exited: %v", cmd.Process.Pid, err)
+		}
+	}()
+	return nil
 }
 
 // hostArgs renders the ptyhost command line for a session. Each element of
