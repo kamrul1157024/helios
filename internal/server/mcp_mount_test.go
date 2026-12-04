@@ -34,8 +34,10 @@ func TestMCPIsInternalOnly(t *testing.T) {
 
 	internal := NewInternalServer(0, shared)
 	rec = httptest.NewRecorder()
-	internal.httpServer.Handler.ServeHTTP(rec,
-		httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(initialize)))
+	// The address the agent's MCP config names; see claude/register.go.
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(initialize))
+	req.Host = "127.0.0.1:7654"
+	internal.httpServer.Handler.ServeHTTP(rec, req)
 	if !strings.Contains(rec.Body.String(), "protocolVersion") {
 		t.Fatalf("MCP not served internally: %d %s", rec.Code, rec.Body.String())
 	}
