@@ -763,6 +763,11 @@ func (sh *Shared) terminateSession(w http.ResponseWriter, id string) {
 	}
 
 	if session.Status == "terminated" {
+		// Still reaped. The agent's own exit hook files a session as terminated
+		// without touching its terminal, and an agent that reports its end and
+		// runs on would otherwise be beyond reach of the one control that names
+		// it.
+		sh.stopTerminals(id)
 		jsonResponse(w, http.StatusConflict, map[string]interface{}{
 			"success": false, "error": "session_terminated",
 		})
@@ -956,11 +961,10 @@ func (s *PublicServer) handleDeleteSession(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// The shells opened beside it have no owner once the session is gone, and
-	// nothing left to list them: they would run until the machine rebooted.
-	if runner, ok := s.shared.shells(); ok {
-		runner.KillShells(id)
-	}
+	// The agent and the shells opened beside it have no owner once the session
+	// is gone, and nothing left to list them: they would run until the machine
+	// rebooted.
+	s.shared.stopTerminals(id)
 
 	s.shared.SSE.Broadcast(SSEEvent{
 		Type: "session_deleted",

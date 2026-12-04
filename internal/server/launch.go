@@ -305,10 +305,10 @@ func (sh *Shared) awaitQuietScreen(id string) error {
 // The handler used to be the only way to end one, so the scheduler — which ends
 // every run it starts — would have had to fake an HTTP response to reach it.
 func (sh *Shared) EndSession(id string) {
-	if err := sh.Backend.Kill(id); err != nil {
-		log.Printf("terminate: kill terminal for %s: %v", id, err)
+	sh.stopTerminals(id)
+	if err := sh.DB.UpdateSessionStatus(id, "terminated", "Terminate"); err != nil {
+		log.Printf("terminate: record status for %s: %v", id, err)
 	}
-	sh.DB.UpdateSessionStatus(id, "terminated", "Terminate")
 	sh.SSE.Broadcast(SSEEvent{
 		Type: "session_status",
 		Data: map[string]interface{}{
@@ -316,6 +316,21 @@ func (sh *Shared) EndSession(id string) {
 			"status":     "terminated",
 		},
 	})
+}
+
+// stopTerminals ends every host a session owns: its agent and the shells
+// opened beside it.
+//
+// Terminated is the archival state, and a session put away must not keep a
+// process. The shells have no other owner — nothing lists them once the
+// session is gone — so leaving them is leaving them for good.
+func (sh *Shared) stopTerminals(id string) {
+	if err := sh.Backend.Kill(id); err != nil {
+		log.Printf("terminate: kill terminal for %s: %v", id, err)
+	}
+	if runner, ok := sh.shells(); ok {
+		runner.KillShells(id)
+	}
 }
 
 // A prompt can fail in two ways that are the session's state rather than an
