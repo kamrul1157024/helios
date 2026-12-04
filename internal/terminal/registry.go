@@ -1,7 +1,9 @@
 package terminal
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"sort"
@@ -30,6 +32,10 @@ type Registry struct {
 
 	mu      sync.Mutex
 	entries map[string]*entry
+	// aliases maps a session to the host it runs in when that host is named
+	// for another session. /clear starts a new conversation, with a new id, in
+	// the host the old one was named for.
+	aliases map[string]string
 
 	usageMu   sync.Mutex
 	usage     map[string]int64
@@ -50,6 +56,7 @@ func NewRegistry(heliosDir string, spawn SpawnFunc) *Registry {
 		heliosDir: heliosDir,
 		spawn:     spawn,
 		entries:   make(map[string]*entry),
+		aliases:   make(map[string]string),
 	}
 }
 
@@ -83,24 +90,57 @@ func (r *Registry) Recover() (alive int, cleaned int, err error) {
 
 // IsWarm reports whether a session currently has a live host.
 func (r *Registry) IsWarm(sessionID string) bool {
-	r.mu.Lock()
-	e, ok := r.entries[sessionID]
-	r.mu.Unlock()
+	sock, ok := r.Socket(sessionID)
 	if !ok {
 		return false
 	}
-	return Probe(e.socket)
+	return Probe(sock)
 }
 
-// Socket returns the socket path for a warm session.
+// Socket returns the socket path for a warm session, following an alias to
+// the host the session runs in.
 func (r *Registry) Socket(sessionID string) (string, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if host, ok := r.aliases[sessionID]; ok {
+		sessionID = host
+	}
 	e, ok := r.entries[sessionID]
 	if !ok {
 		return "", false
 	}
 	return e.socket, true
+}
+
+// Alias records that sessionID runs in the live host named hostID. The host
+// is adopted again if it was forgotten: the old session's exit hook forgets
+// it moments before the new session reports in.
+func (r *Registry) Alias(sessionID, hostID string) error {
+	if sessionID == hostID {
+		return nil
+	}
+	sock := SocketPath(r.heliosDir, hostID)
+	if !Probe(sock) {
+		return fmt.Errorf("terminal: no live host %s for session %s", hostID, sessionID)
+	}
+	r.mu.Lock()
+	_, known := r.entries[hostID]
+	r.aliases[sessionID] = hostID
+	r.mu.Unlock()
+	if !known {
+		r.adopt(hostID, sock, "")
+	}
+	return nil
+}
+
+// HostOf returns the id of the host a session runs in: its alias, or its own.
+func (r *Registry) HostOf(sessionID string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if host, ok := r.aliases[sessionID]; ok {
+		return host
+	}
+	return sessionID
 }
 
 // Wake ensures a session has a live host, spawning one if needed, and returns
@@ -208,24 +248,64 @@ func (r *Registry) touch(sessionID string) {
 func (r *Registry) Forget(sessionID string) {
 	r.mu.Lock()
 	delete(r.entries, sessionID)
+	delete(r.aliases, sessionID)
 	r.mu.Unlock()
 }
 
 // Evict shuts a host down. The session is not lost: it returns to cold and is
 // re-warmed on demand via `claude --resume`.
+//
+// A host the registry no longer lists is still found through its sidecar.
+// Forget drops an entry while the host may run on — the agent's exit hook
+// forgets the session, and an agent that reports its end and keeps running
+// (`/clear` does exactly that) is then a live host nothing could stop.
+//
+// A session that runs in another session's host takes that host down.
 func (r *Registry) Evict(sessionID string) error {
+	sessionID = r.unalias(sessionID)
 	r.mu.Lock()
 	e, ok := r.entries[sessionID]
 	delete(r.entries, sessionID)
 	r.mu.Unlock()
-	if !ok {
+
+	sock, pid := SocketPath(r.heliosDir, sessionID), 0
+	if ok {
+		sock, pid = e.socket, e.pid
+	}
+	pid = r.hostPID(sessionID, pid)
+	if !ok && pid == 0 {
 		return nil
 	}
-	// A host adopted before its sidecar landed has no pid on record. Reading it
-	// now is the last chance: RemoveHostFiles below deletes the sidecar, and
-	// without a pid the process is unreachable — no socket to find it by, no
-	// entry to list it from, running until the machine stops.
-	pid := e.pid
+	stopHost(sessionID, sock, pid)
+	RemoveHostFiles(r.heliosDir, sessionID)
+	return nil
+}
+
+// unalias resolves a session to its host and drops every alias to that host,
+// which is about to go.
+func (r *Registry) unalias(sessionID string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	host := sessionID
+	if h, ok := r.aliases[sessionID]; ok {
+		host = h
+	}
+	for id, h := range r.aliases {
+		if h == host {
+			delete(r.aliases, id)
+		}
+	}
+	return host
+}
+
+// hostPID returns the pid of a session's host, or 0 when none can be proven.
+//
+// A host adopted before its sidecar landed has no pid on record. Reading it
+// now is the last chance: Evict deletes the sidecar, and without a pid the
+// process is unreachable — no socket to find it by, no entry to list it from,
+// running until the machine stops.
+func (r *Registry) hostPID(sessionID string, known int) int {
+	pid := known
 	if pid == 0 {
 		if s, err := ReadSidecar(SidecarPath(r.heliosDir, sessionID)); err == nil {
 			pid = s.PID
@@ -234,27 +314,37 @@ func (r *Registry) Evict(sessionID string) error {
 	// Only if the pid is still this session's host. See IsHostProcess: a
 	// recorded pid can belong to anything by the time it is used.
 	if !IsHostProcess(pid, sessionID) {
-		pid = 0
+		return 0
 	}
+	return pid
+}
+
+// stopHost asks a host to exit, and kills it if it is still serving after a
+// grace period.
+func stopHost(sessionID, sock string, pid int) {
 	if pid > 0 {
-		if p, err := os.FindProcess(pid); err == nil {
-			p.Signal(syscall.SIGTERM)
-		}
+		signalPID(pid, syscall.SIGTERM)
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if !Probe(e.socket) {
+		if !Probe(sock) {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if pid > 0 && Probe(e.socket) && IsHostProcess(pid, sessionID) {
-		if p, err := os.FindProcess(pid); err == nil {
-			p.Signal(syscall.SIGKILL)
-		}
+	if pid > 0 && Probe(sock) && IsHostProcess(pid, sessionID) {
+		signalPID(pid, syscall.SIGKILL)
 	}
-	RemoveHostFiles(r.heliosDir, sessionID)
-	return nil
+}
+
+func signalPID(pid int, sig syscall.Signal) {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return
+	}
+	if err := p.Signal(sig); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		log.Printf("terminal: signal %v to host %d: %v", sig, pid, err)
+	}
 }
 
 // Warm returns live session IDs, most recently active first.

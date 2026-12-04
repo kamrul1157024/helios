@@ -9,7 +9,12 @@ import (
 	"path/filepath"
 
 	"github.com/kamrul1157024/helios/internal/provider"
+	"github.com/kamrul1157024/helios/internal/terminal"
 )
+
+// TerminalHeader carries the id of the terminal host an agent runs in, read
+// from the environment the host exports into its PTY.
+const TerminalHeader = "X-Helios-Terminal"
 
 func hookConfig(port int) map[string]interface{} {
 	base := fmt.Sprintf("http://localhost:%d/hooks/claude", port)
@@ -161,8 +166,11 @@ func hookConfig(port int) map[string]interface{} {
 					"matcher": "*",
 					"hooks": []interface{}{
 						map[string]interface{}{
-							"type":    "command",
-							"command": "cat | curl -s -X POST -H 'Content-Type: application/json' -d @- " + base + "/session/start",
+							"type": "command",
+							// The terminal header names the host the agent runs in. After
+							// /clear it differs from the new session's id, and it is the
+							// only thing that ties the new conversation to its host.
+							"command": "cat | curl -s -X POST -H 'Content-Type: application/json' -H \"" + TerminalHeader + ": $" + terminal.SessionEnv + "\" -d @- " + base + "/session/start",
 						},
 					},
 				},

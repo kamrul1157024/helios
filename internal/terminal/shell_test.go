@@ -1,6 +1,8 @@
 package terminal
 
 import (
+	"errors"
+	"os"
 	"os/exec"
 	"slices"
 	"testing"
@@ -143,6 +145,70 @@ func TestEvictFindsThePidInTheSidecar(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Error("the process outlived its eviction: Evict never found its pid")
+	}
+}
+
+// The agent's exit hook forgets a session, and an agent that reports its end
+// and keeps running — /clear does — leaves a host the registry no longer lists.
+// Evict must still find it through its sidecar, or terminating the session
+// later is a silent no-op and the agent runs until the machine stops.
+func TestEvictStopsAForgottenHost(t *testing.T) {
+	e := newRegistryEnv(t)
+	const id = "sess-forgotten"
+	e.add(id, 0)
+	victim := startFakeHost(t, id)
+
+	sidecar := Sidecar{SessionID: id, PID: victim.Process.Pid, Socket: SocketPath(e.dir, id)}
+	if err := WriteSidecar(e.dir, sidecar); err != nil {
+		t.Fatalf("write sidecar: %v", err)
+	}
+	e.reg.Forget(id)
+
+	if err := e.reg.Evict(id); err != nil {
+		t.Fatalf("evict: %v", err)
+	}
+	waitExit(t, victim, "the forgotten host outlived its eviction")
+	if _, err := os.Stat(SidecarPath(e.dir, id)); !os.IsNotExist(err) {
+		t.Error("sidecar left behind after evicting a forgotten host")
+	}
+}
+
+// Evicting a session that never had a host must not touch anything.
+func TestEvictUnknownSessionIsANoop(t *testing.T) {
+	e := newRegistryEnv(t)
+	if err := e.reg.Evict("never-hosted"); err != nil {
+		t.Fatalf("evict: %v", err)
+	}
+}
+
+// startFakeHost runs a sleeping process whose command line names a host for
+// id, which is what IsHostProcess checks before any signal is sent.
+func startFakeHost(t *testing.T, id string) *exec.Cmd {
+	t.Helper()
+	victim := exec.Command("/bin/sh")
+	victim.Args = []string{"helios", "-c", "sleep 30; :", "ptyhost", id}
+	if err := victim.Start(); err != nil {
+		t.Fatalf("start victim: %v", err)
+	}
+	for i := 0; i < 50 && !IsHostProcess(victim.Process.Pid, id); i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Cleanup(func() {
+		if err := victim.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			t.Logf("kill victim: %v", err)
+		}
+	})
+	return victim
+}
+
+func waitExit(t *testing.T, cmd *exec.Cmd, msg string) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Error(msg)
 	}
 }
 

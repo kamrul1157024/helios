@@ -268,6 +268,10 @@ func (h *Host) Handle(sessionID string) (string, bool) {
 
 func (h *Host) Alive(sessionID string) bool { return h.reg.IsWarm(sessionID) }
 
+// Alias runs a session in the live host named for another session, which is
+// where /clear leaves the new conversation.
+func (h *Host) Alias(sessionID, hostID string) error { return h.reg.Alias(sessionID, hostID) }
+
 func (h *Host) Forget(sessionID string) {
 	h.dropMirror(sessionID)
 	h.reg.Forget(sessionID)

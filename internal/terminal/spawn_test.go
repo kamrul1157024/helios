@@ -1,11 +1,15 @@
 package terminal
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // A missing working directory must be named as such. Left to exec, it reports
@@ -91,4 +95,23 @@ func TestHostArgsCarriesEnv(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("hostArgs with env:\n got %q\nwant %q", got, want)
 	}
+}
+
+// A host that exits while the daemon lives must not stay behind as a zombie.
+// Signal 0 succeeds on a zombie, so the pid only stops answering once the
+// child has been waited on.
+func TestStartReapedLeavesNoZombie(t *testing.T) {
+	cmd := exec.Command("true")
+	if err := startReaped(cmd); err != nil {
+		t.Fatalf("startReaped: %v", err)
+	}
+	pid := cmd.Process.Pid
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("pid %d still exists after exiting: it was never reaped", pid)
 }
