@@ -210,6 +210,11 @@ func (fw *fastWriter) compressible() bool {
 	if !fw.acceptsGzip || fw.Header().Get("Content-Encoding") != "" {
 		return false
 	}
+	// A range counts identity bytes. Compressing it would make Content-Range
+	// describe a body the client never receives (spec 67).
+	if fw.status == http.StatusPartialContent || fw.Header().Get("Content-Range") != "" {
+		return false
+	}
 	ctype := fw.Header().Get("Content-Type")
 	if ctype == "" {
 		ctype = http.DetectContentType(fw.buf.Bytes())

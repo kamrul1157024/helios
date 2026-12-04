@@ -72,6 +72,7 @@ what is merged. Some are superseded and stay here for the history.
 | [64-session-forking.md](64-session-forking.md) | Session Forking: A Tree of Conversations, Rooted in One |
 | [65-fast-files.md](65-fast-files.md) | Fast Files: Send Less, Rebuild Less, Block Nothing, Show More |
 | [66-remote-desktop.md](66-remote-desktop.md) | Remote Desktop: See the Machine the Agents Run On |
+| [67-file-media-and-download.md](67-file-media-and-download.md) | File Media and Download: Play the Video, Save the File |
 | [ai-narration.md](ai-narration.md) | AI Narration for Voice Mode |
 | [desktop-notification-handoff.md](desktop-notification-handoff.md) | Hand desktop notifications to the desktop app |
 | [desktop-notification-service.md](desktop-notification-service.md) | Desktop Notification Service |

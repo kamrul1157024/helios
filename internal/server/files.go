@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -126,7 +128,7 @@ func listDir(clean string) ([]fileEntry, error) {
 // Returns 413 if the file exceeds maxFileSize.
 func (s *PublicServer) handleReadFile(w http.ResponseWriter, r *http.Request) {
 	timing := timingFrom(r.Context())
-	clean, info, ok := statReadable(w, r)
+	clean, info, ok := statReadable(w, r, true)
 	if !ok {
 		return
 	}
@@ -166,44 +168,143 @@ func (s *PublicServer) handleReadFile(w http.ResponseWriter, r *http.Request) {
 
 // handleReadRaw serves a file's bytes as they are: no JSON, no base64, and a
 // 304 after one stat when the caller already holds them. See spec 65, 1.1.
+//
+// The body is streamed through http.ServeContent, so Range requests get a 206
+// and a media element can seek. The 10 MB limit stays for callers that read
+// the whole body into memory; `stream=1` and `download=1` lift it. See spec 67.
 func (s *PublicServer) handleReadRaw(w http.ResponseWriter, r *http.Request) {
-	timing := timingFrom(r.Context())
-	clean, info, ok := statReadable(w, r)
+	query := r.URL.Query()
+	download := query.Get("download") == "1"
+	limited := !download && query.Get("stream") != "1"
+	clean, info, ok := statReadable(w, r, limited)
 	if !ok {
 		return
 	}
 
-	tag := fileETag(info)
 	h := w.Header()
-	h.Set("ETag", tag)
 	h.Set("Cache-Control", "no-cache")
-	h.Set("X-Helios-Mod-Time", info.ModTime().UTC().Format(time.RFC3339))
-	h.Set("X-Helios-Size", strconv.FormatInt(info.Size(), 10))
-	if etagMatches(r.Header.Get("If-None-Match"), tag) {
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", rawContentPolicy)
+	if download {
+		h.Set("Content-Disposition", attachmentDisposition(filepath.Base(clean)))
+	}
+	setRawValidators(h, info)
+	if etagMatches(r.Header.Get("If-None-Match"), fileETag(info)) {
 		s.files().Watch(clean, WatchFile)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 
-	started := time.Now()
-	content, err := os.ReadFile(clean)
-	timing.since("read", started)
+	f, info, head, err := openRaw(r, clean)
 	if err != nil {
 		statFailed(w, err)
 		return
 	}
+	defer func() {
+		if err := f.Close(); err != nil {
+			log.Printf("files: close %s: %v", clean, err)
+		}
+	}()
 	s.files().Watch(clean, WatchFile)
 
-	text := looksLikeText(content)
+	// Stamped again from the open file: the stat above can be a moment older
+	// than the bytes about to go out.
+	setRawValidators(h, info)
+	text := looksLikeText(head, info.Size() <= int64(len(head)))
 	encoding := "binary"
 	if text {
 		encoding = "utf8"
 	}
 	h.Set("X-Helios-Encoding", encoding)
-	h.Set("Content-Type", rawContentType(clean, content, text))
-	h.Set("Content-Length", strconv.Itoa(len(content)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(content)
+	h.Set("Content-Type", rawContentType(clean, head, text))
+	http.ServeContent(w, r, "", info.ModTime(), f)
+}
+
+// rawContentPolicy applies only when a raw URL is opened as a document. An
+// HTML or SVG file then draws in an opaque origin with no scripts, so it
+// cannot reach the daemon's API. An <img> or <video> ignores the header.
+const rawContentPolicy = "sandbox; default-src 'none'; img-src 'self' data:; " +
+	"media-src 'self'; style-src 'unsafe-inline'"
+
+// rawSniffBytes is how much of a file decides utf8 or binary.
+const rawSniffBytes = 32 * 1024
+
+func setRawValidators(h http.Header, info os.FileInfo) {
+	h.Set("ETag", fileETag(info))
+	h.Set("X-Helios-Mod-Time", info.ModTime().UTC().Format(time.RFC3339))
+	h.Set("X-Helios-Size", strconv.FormatInt(info.Size(), 10))
+}
+
+// openRaw opens the file, stats the open handle, and reads the head that
+// decides the content type. The file is left at offset zero for ServeContent.
+func openRaw(r *http.Request, clean string) (*os.File, os.FileInfo, []byte, error) {
+	timing := timingFrom(r.Context())
+	started := time.Now()
+	defer timing.since("read", started)
+	f, err := os.Open(clean)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	info, err := f.Stat()
+	if err == nil {
+		var head []byte
+		head, err = readHead(f, rawSniffBytes)
+		if err == nil {
+			return f, info, head, nil
+		}
+	}
+	if cerr := f.Close(); cerr != nil {
+		log.Printf("files: close %s: %v", clean, cerr)
+	}
+	return nil, nil, nil, err
+}
+
+// readHead reads up to n bytes from the start of f and seeks back to it.
+func readHead(f *os.File, n int) ([]byte, error) {
+	head := make([]byte, n)
+	got, err := io.ReadFull(f, head)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, fmt.Errorf("read head: %w", err)
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("rewind: %w", err)
+	}
+	return head[:got], nil
+}
+
+// attachmentDisposition names a download safely.
+//
+// filename* carries the real name, percent-encoded byte by byte: anything
+// that is not an RFC 5987 attr-char is escaped, so a quote, a semicolon, CR,
+// LF or a non-ASCII byte can never end the header or start another. filename
+// is the fallback for clients that predate filename*: printable ASCII only,
+// with every byte that could break the quoting turned into "_".
+func attachmentDisposition(name string) string {
+	var fallback, encoded strings.Builder
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 0x20 && c < 0x7f && c != '"' && c != '\\' {
+			fallback.WriteByte(c)
+		} else {
+			fallback.WriteByte('_')
+		}
+		if isAttrChar(c) {
+			encoded.WriteByte(c)
+		} else {
+			fmt.Fprintf(&encoded, "%%%02X", c)
+		}
+	}
+	return fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, fallback.String(), encoded.String())
+}
+
+// isAttrChar is RFC 5987's attr-char: the bytes that may appear unescaped in
+// an ext-value.
+func isAttrChar(c byte) bool {
+	switch {
+	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		return true
+	}
+	return strings.IndexByte("!#$&+-.^_`|~", c) >= 0
 }
 
 // requirePath reads and resolves the path query param.
@@ -222,9 +323,9 @@ func requirePath(w http.ResponseWriter, r *http.Request) (string, bool) {
 }
 
 // statReadable is the shared front half of both read routes: resolve, stat,
-// refuse directories and oversize files. It answers the request itself on any
-// failure.
-func statReadable(w http.ResponseWriter, r *http.Request) (string, os.FileInfo, bool) {
+// refuse directories and, when limited, oversize files. It answers the
+// request itself on any failure.
+func statReadable(w http.ResponseWriter, r *http.Request, limited bool) (string, os.FileInfo, bool) {
 	clean, ok := requirePath(w, r)
 	if !ok {
 		return "", nil, false
@@ -240,7 +341,7 @@ func statReadable(w http.ResponseWriter, r *http.Request) (string, os.FileInfo, 
 		jsonErrorCode(w, "path is a directory", http.StatusBadRequest, "is_directory")
 		return "", nil, false
 	}
-	if info.Size() > maxFileSize {
+	if limited && info.Size() > maxFileSize {
 		jsonResponse(w, http.StatusRequestEntityTooLarge, map[string]interface{}{
 			"error":    "file_too_large",
 			"message":  "file exceeds 10 MB server limit",
@@ -290,12 +391,35 @@ func etagMatches(header, tag string) bool {
 
 // looksLikeText is the raw route's utf8/binary verdict: valid UTF-8 with no
 // NUL near the start, the same test the grep fallback uses for binaries.
-func looksLikeText(content []byte) bool {
-	head := content
-	if len(head) > 8000 {
-		head = head[:8000]
+//
+// head may be only the start of the file. When it is not complete, a
+// multi-byte character cut by the end of head is not counted against it.
+func looksLikeText(head []byte, complete bool) bool {
+	start := head
+	if len(start) > 8000 {
+		start = start[:8000]
 	}
-	return bytes.IndexByte(head, 0) < 0 && utf8.Valid(content)
+	if bytes.IndexByte(start, 0) >= 0 {
+		return false
+	}
+	if !complete {
+		head = trimPartialRune(head)
+	}
+	return utf8.Valid(head)
+}
+
+// trimPartialRune drops an incomplete UTF-8 sequence from the end of b.
+func trimPartialRune(b []byte) []byte {
+	for i := 1; i < utf8.UTFMax && i <= len(b); i++ {
+		if !utf8.RuneStart(b[len(b)-i]) {
+			continue
+		}
+		if utf8.FullRune(b[len(b)-i:]) {
+			return b
+		}
+		return b[:len(b)-i]
+	}
+	return b
 }
 
 // rawContentType names the bytes for the client.
@@ -304,20 +428,53 @@ func looksLikeText(content []byte) bool {
 // tables call .ts an MPEG transport stream, and a TypeScript file served as
 // video/mp2t is a file no browser will show as text. So for text the
 // extension's answer is kept only when it is itself a text type; otherwise the
-// file is plain text. Binary content takes the extension's answer, then
-// sniffing.
+// file is plain text. Binary content takes the built-in media table, then the
+// system table, then sniffing.
 func rawContentType(path string, content []byte, text bool) string {
-	byExt := mime.TypeByExtension(filepath.Ext(path))
+	ext := strings.ToLower(filepath.Ext(path))
+	byExt := mime.TypeByExtension(ext)
 	if text {
 		if byExt != "" && compressibleType(byExt) {
 			return withCharset(byExt)
 		}
 		return "text/plain; charset=utf-8"
 	}
+	if known, ok := mediaTypes[ext]; ok {
+		return known
+	}
 	if byExt != "" {
 		return byExt
 	}
 	return http.DetectContentType(content)
+}
+
+// mediaTypes names what a media element or an <img> must be told, whatever
+// the host's MIME table says. Many hosts do not know .mkv, and macOS knows
+// few of these at all. See spec 67, 1.4.
+var mediaTypes = map[string]string{
+	".mp4":  "video/mp4",
+	".m4v":  "video/mp4",
+	".webm": "video/webm",
+	".mov":  "video/quicktime",
+	".mkv":  "video/x-matroska",
+	".ogv":  "video/ogg",
+	".mp3":  "audio/mpeg",
+	".wav":  "audio/wav",
+	".ogg":  "audio/ogg",
+	".oga":  "audio/ogg",
+	".opus": "audio/ogg",
+	".m4a":  "audio/mp4",
+	".aac":  "audio/aac",
+	".flac": "audio/flac",
+	".png":  "image/png",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".gif":  "image/gif",
+	".webp": "image/webp",
+	".avif": "image/avif",
+	".bmp":  "image/bmp",
+	".ico":  "image/x-icon",
+	".svg":  "image/svg+xml",
 }
 
 func withCharset(ctype string) string {
