@@ -67,11 +67,19 @@ dependencies:
   # The agent marks on a session card are the makers' logos, which are paths
   # rather than glyphs.
   flutter_svg: ^2.0.10
+  # Video and audio in the file viewer, streamed with Range requests that
+  # carry the bearer header. See docs/specs/67-file-media-and-download.md.
+  video_player: ^2.14.1
+  # Download: the file goes to the share sheet, which saves it to Files,
+  # Photos or Drive, or hands it to another app.
+  share_plus: ^12.0.2
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  # A fake player for widget tests, which have no platform video view.
+  video_player_platform_interface: ^6.9.0
 
 flutter:
   uses-material-design: true

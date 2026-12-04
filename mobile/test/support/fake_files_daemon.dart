@@ -303,11 +303,13 @@ Widget filesApp(
   Widget? home,
   GlobalKey<NavigatorState>? navigatorKey,
   ThemeData? theme,
+  List<rp.Override> overrides = const [],
 }) {
   return rp.ProviderScope(
     overrides: [
       hostManagerProvider.overrideWithValue(HostManager()),
       serviceProvider(fakeHost).overrideWithValue(daemon.service()),
+      ...overrides,
     ],
     child: MaterialApp(
       navigatorKey: navigatorKey,
