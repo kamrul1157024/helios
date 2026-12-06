@@ -428,7 +428,10 @@ func (m StartModel) tunnelExposure() string {
 		}
 		return "Reachable from the public internet"
 	case "local":
-		return "Reachable only from your local network"
+		if strings.HasPrefix(m.tunnelURL, "https://") {
+			return "Reachable only from your local network — HTTPS, pinned to this machine's key"
+		}
+		return "Reachable only from your local network — plain HTTP until the daemon restarts"
 	}
 	return ""
 }

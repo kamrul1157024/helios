@@ -10,12 +10,17 @@
 // certificates are trusted through NODE_EXTRA_CA_CERTS, which changes trust and
 // nothing else about how the app connects.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { X509Certificate } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
 
 import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test'
+import { WebSocket } from 'ws'
+
+import { fetcherFor, spkiPin, wsAgentFor } from '../src/main/pin.ts'
+import { preferPostQuantum } from '../src/main/tls.ts'
 
 interface Server {
   url: string
@@ -121,5 +126,24 @@ test.describe('post-quantum TLS from the main process', () => {
 
   test('a server without ML-KEM is still reached, over X25519', async () => {
     expect(await exchange(classical!.url)).toEqual({ fetch: 'X25519', ws: 'X25519' })
+  })
+
+  // A LAN host is reached through sockets pin.ts opens itself (spec 68). They
+  // name no ecdhCurve, so they inherit the default tls.ts sets, as every other
+  // connection does. This runs pin.ts in the test's own Node with that default.
+  test('a pinned host is reached over X25519MLKEM768 by fetch and ws', async () => {
+    preferPostQuantum()
+    const pin = spkiPin(new X509Certificate(pq!.ca).raw)
+    const res = await fetcherFor(pin)(`${pq!.url}/`)
+    const fetched = ((await res.json()) as { curve: string }).curve
+    const ws = await new Promise<string>((resolve, reject) => {
+      const socket = new WebSocket(`${pq!.url.replace(/^https/, 'wss')}/ws`, { agent: wsAgentFor(pin) })
+      socket.on('message', (data: Buffer) => {
+        resolve(String(data))
+        socket.close(1000)
+      })
+      socket.on('error', reject)
+    })
+    expect({ fetch: fetched, ws }).toEqual({ fetch: 'X25519MLKEM768', ws: 'X25519MLKEM768' })
   })
 })

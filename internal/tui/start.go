@@ -66,20 +66,20 @@ var tunnelProviders = []struct {
 	{
 		id: "tailscale", mode: "serve",
 		label:  "Tailscale Serve (recommended)",
-		detail: "Private to your tailnet. Needs the Tailscale VPN switched ON on your phone.",
+		detail: "Private to your tailnet. Needs the Tailscale VPN switched ON on your phone. WireGuard's key exchange is not post-quantum.",
 	},
 	{
 		id: "tailscale", mode: "funnel",
 		label:  "Tailscale Funnel",
-		detail: "Public, but with a stable hostname. No Tailscale needed on the phone.",
+		detail: "Public, but with a stable hostname. No Tailscale needed on the phone. Not verified as post-quantum.",
 	},
-	{id: "cloudflare", label: "Cloudflare Tunnel", detail: "Public. URL changes on every restart."},
+	{id: "cloudflare", label: "Cloudflare Tunnel", detail: "Public. URL changes on every restart. Post-quantum key exchange (ML-KEM)."},
 	{id: "zrok", label: "zrok (open-source, stable URLs)"},
 	{id: "ngrok", label: "ngrok"},
 	{id: "localtunnel", label: "localtunnel (zero signup)"},
 	{id: "localhostrun", label: "localhost.run (no install — uses SSH)"},
 	{id: "localxpose", label: "localxpose (regional, reserved domains)"},
-	{id: "local", label: "Local Network (no HTTPS)"},
+	{id: "local", label: "Local Network (HTTPS, key-pinned)"},
 	{id: "custom", label: "Custom URL"},
 }
 

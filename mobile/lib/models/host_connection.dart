@@ -12,6 +12,11 @@ class HostConnection {
   String? hostname;
   final DateTime addedAt;
 
+  /// `sha256/<base64>` of the host's TLS key, from the pairing link. Set only
+  /// for a LAN host serving its own certificate; it replaces CA trust
+  /// (spec 68).
+  final String? tlsPin;
+
   HostConnection({
     required this.id,
     required this.label,
@@ -20,6 +25,7 @@ class HostConnection {
     required this.colorIndex,
     this.hostname,
     required this.addedAt,
+    this.tlsPin,
   });
 
   Color get color => hostColors[colorIndex % hostColors.length];
@@ -39,6 +45,7 @@ class HostConnection {
     'colorIndex': colorIndex,
     'hostname': hostname,
     'addedAt': addedAt.toIso8601String(),
+    if (tlsPin != null) 'tlsPin': tlsPin,
   };
 
   factory HostConnection.fromJson(Map<String, dynamic> json) {
@@ -50,6 +57,7 @@ class HostConnection {
       colorIndex: json['colorIndex'] as int? ?? 0,
       hostname: json['hostname'] as String?,
       addedAt: DateTime.parse(json['addedAt'] as String),
+      tlsPin: json['tlsPin'] as String?,
     );
   }
 

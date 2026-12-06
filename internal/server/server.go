@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/kamrul1157024/helios/internal/desktop"
 	"github.com/kamrul1157024/helios/internal/featureflag"
 	"github.com/kamrul1157024/helios/internal/hitl"
+	"github.com/kamrul1157024/helios/internal/lantls"
 	"github.com/kamrul1157024/helios/internal/mcp"
 	"github.com/kamrul1157024/helios/internal/notifications"
 	"github.com/kamrul1157024/helios/internal/reporter"
@@ -72,6 +74,8 @@ type InternalServer struct {
 type PublicServer struct {
 	httpServer *http.Server
 	shared     *Shared
+	// lanTLS, when set, makes the listener serve HTTPS to the LAN (spec 68).
+	lanTLS *tls.Config
 }
 
 // injectTerminal enriches a session with the handle of its live terminal and
@@ -413,8 +417,21 @@ func (s *InternalServer) Shutdown(ctx context.Context) error {
 	return s.httpServer.Shutdown(ctx)
 }
 
+// UseLANTLS makes the public listener speak TLS with cfg. Loopback peers may
+// still speak plain HTTP; plain HTTP from anywhere else is refused.
+func (s *PublicServer) UseLANTLS(cfg *tls.Config) {
+	s.lanTLS = cfg
+}
+
 func (s *PublicServer) ListenAndServe() error {
-	return s.httpServer.ListenAndServe()
+	if s.lanTLS == nil {
+		return s.httpServer.ListenAndServe()
+	}
+	ln, err := net.Listen("tcp", s.httpServer.Addr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", s.httpServer.Addr, err)
+	}
+	return s.httpServer.Serve(lantls.NewListener(ln, s.lanTLS))
 }
 
 func (s *PublicServer) Shutdown(ctx context.Context) error {

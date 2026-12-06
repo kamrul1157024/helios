@@ -1,6 +1,6 @@
 // Which TLS key exchange the app's dart:io stack can complete.
 //
-// See docs/specs/68-post-quantum-tls.md for the other clients.
+// See docs/specs/69-post-quantum-tls.md for the other clients.
 //
 // The REST client is package:http over dart:io's HttpClient and the terminal is
 // dart:io's WebSocket, so both handshakes are BoringSSL as Dart configures it.

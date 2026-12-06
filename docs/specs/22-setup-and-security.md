@@ -116,7 +116,7 @@ POST /internal/tunnel/start
     - Starts tunnel binary as child process
     - Waits for URL to be available (up to 30s)
     - Saves provider to config.yaml
-    - For "local": discovers LAN IP, returns http://<ip>:7655 (no tunnel binary)
+    - For "local": discovers LAN IP, returns https://<ip>:7655 with a pinned self-signed certificate (no tunnel binary; see [68-lan-tls.md](68-lan-tls.md))
     - For "custom": just saves the URL, no child process
 
 POST /internal/tunnel/stop
@@ -278,7 +278,7 @@ Screen 2: Tunnel Provider
 │  > ● Cloudflare Tunnel (recommended)    │
 │    ○ ngrok                              │
 │    ○ Tailscale                          │
-│    ○ Local Network (no HTTPS)           │
+│    ○ Local Network (HTTPS, key-pinned)  │
 │    ○ Custom URL                         │
 │                                         │
 │  ↑/↓ navigate  enter select             │

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
@@ -10,6 +11,7 @@ import '../models/host_connection.dart';
 import '../providers/card_registry.dart' as registry;
 import 'api_client.dart';
 import 'notification_service.dart';
+import 'pinned_tls.dart';
 
 /// How often the daemon is asked to prove the stream is alive while the app is
 /// closed.
@@ -32,6 +34,8 @@ const _notificationChannelId = 'helios_watch_v1';
 /// The entry point Android calls on the service isolate.
 @pragma('vm:entry-point')
 void startBackgroundWatcher() {
+  // Its own isolate, so it needs its own overrides and pins (spec 68).
+  HttpOverrides.global = PinnedHttpOverrides();
   FlutterForegroundTask.setTaskHandler(BackgroundWatcher());
 }
 
@@ -144,6 +148,7 @@ class BackgroundWatcher extends TaskHandler {
         final seedB64 = await _storage.read(key: 'helios_host_${host.id}_key');
         if (seedB64 == null) continue;
         final padded = seedB64.padRight((seedB64.length + 3) & ~3, '=');
+        TlsPins.register(host.serverUrl, host.tlsPin);
         out.add(
           _HostStream(
             host: host,

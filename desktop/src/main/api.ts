@@ -1,4 +1,7 @@
+import type https from 'node:https'
+
 import { signJWT, type DeviceKey } from './keys.ts'
+import { fetcherFor, wsAgentFor, type Fetch } from './pin.ts'
 import type {
   Channel,
   ChannelMessage,
@@ -84,10 +87,20 @@ export class ApiClient {
   /** The content search in flight, aborted by the next one. See grepFiles. */
   private grepInFlight: AbortController | null = null
 
+  /** Every request to this host goes through here, so a pinned host is
+   *  pinned everywhere (spec 68). */
+  readonly fetch: Fetch
+  /** For this host's WebSockets; undefined keeps the normal TLS checks. */
+  readonly wsAgent: https.Agent | undefined
+
   constructor(
     public baseUrl: string,
     private key: DeviceKey,
-  ) {}
+    pin?: string,
+  ) {
+    this.fetch = fetcherFor(pin)
+    this.wsAgent = wsAgentFor(pin)
+  }
 
   setKey(key: DeviceKey): void {
     this.key = key
@@ -157,7 +170,7 @@ export class ApiClient {
     const deadline = AbortSignal.timeout(timeout)
 
     try {
-      return await fetch(`${this.baseUrl}${path}`, {
+      return await this.fetch(`${this.baseUrl}${path}`, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -431,7 +444,7 @@ export class ApiClient {
       form.append('file', blob, file.name)
     }
     // No Content-Type of ours: fetch writes it with the multipart boundary.
-    return fetch(`${this.baseUrl}${path}`, {
+    return this.fetch(`${this.baseUrl}${path}`, {
       method: 'POST',
       headers: { Authorization: this.authHeader() },
       body: form,
@@ -708,7 +721,7 @@ export class ApiClient {
   ): Promise<Response> {
     const query = queryString({ path, stream: '1', download: opts.download ? '1' : undefined })
     const attempt = (): Promise<Response> =>
-      fetch(`${this.baseUrl}/api/file/raw${query}`, {
+      this.fetch(`${this.baseUrl}/api/file/raw${query}`, {
         headers: { Authorization: this.authHeader(), ...opts.headers },
         signal: opts.signal,
       })
@@ -867,7 +880,7 @@ export class ApiClient {
    */
   async health(): Promise<{ ok: boolean; version?: string }> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/health`, { signal: AbortSignal.timeout(5_000) })
+      const res = await this.fetch(`${this.baseUrl}/api/health`, { signal: AbortSignal.timeout(5_000) })
       if (!res.ok) return { ok: false }
       const body = (await res.json()) as { version?: string }
       return { ok: true, version: body.version }

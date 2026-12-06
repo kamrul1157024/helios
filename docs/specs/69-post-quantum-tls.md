@@ -26,6 +26,7 @@ in for a server without ML-KEM.
 | Desktop, Electron 33, default groups (before) | Node 20 on BoringSSL | No | Yes | `desktop/e2e/pq-tls.spec.ts` |
 | Desktop, Electron 42, default groups | Node 24 on BoringSSL | No | Yes | `desktop/e2e/pq-tls.spec.ts` |
 | Desktop, Electron 42, with `tls.ts` | Node 24 on BoringSSL | Yes | Yes | `desktop/e2e/pq-tls.spec.ts` |
+| Desktop, pinned LAN host (spec 68), with `tls.ts` | Node `tls.connect` | Yes | Yes | `desktop/e2e/pq-tls.spec.ts` |
 | Phone | Dart `dart:io` on BoringSSL | No (known gap) | Yes | `mobile/test/pq_tls_test.dart` |
 
 ### Desktop
@@ -48,6 +49,11 @@ does not get this default.
 The e2e test launches the real app. It runs `fetch` and `ws` in the main
 process against both servers. It trusts the test certificate through
 `NODE_EXTRA_CA_CERTS`. That variable changes trust only.
+
+A LAN host in local network mode (spec 68) uses its own sockets from
+`desktop/src/main/pin.ts`. These sockets set no `ecdhCurve`, so they also get
+the default. The e2e test also runs `pin.ts` against the PQ-only server with
+the server's pin. Both `fetch` and `ws` negotiate X25519MLKEM768.
 
 The default rows come from the same e2e test, run once with the call to
 `preferPostQuantum()` removed. For Electron 33, the test ran against an
