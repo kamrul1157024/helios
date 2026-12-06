@@ -78,6 +78,12 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
+      # desktop/e2e/pq-tls.spec.ts builds its TLS servers from test/pq-tls.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
       - run: npm ci
         working-directory: desktop
 
