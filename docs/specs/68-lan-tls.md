@@ -17,7 +17,8 @@ We keep the Go defaults. So the LAN key exchange is also post-quantum.
 **Scope:** `internal/lantls` (new), `internal/tunnel` (`LocalTunnel` only),
 `internal/server`, `internal/daemon`, `internal/tui`, `desktop/src/main`,
 `mobile/lib`. One new desktop dependency: `undici`. No new Go or Flutter
-dependency.
+dependency. The `webview_flutter` floor moves to 4.13, the first version with
+`onSslAuthError`.
 
 ## Where we are
 
@@ -213,6 +214,10 @@ with this build.
   an `X25519MLKEM768`-only client handshake, the first-byte listener, and an
   end-to-end test of a real daemon in `local` mode with an isolated `HOME`.
 - Desktop: the pin check accepts the pinned key, rejects a different
-  self-signed key, and an unpinned host still checks the CA.
-- Phone: pin parsing from the pairing link, the DER reader, and the
-  certificate callback.
+  self-signed key, and an unpinned host still checks the CA. This covers
+  `fetch`, a multipart upload and the `ws` agent. A Playwright test starts a
+  real daemon in `local` mode and shows that the app reaches it through the
+  pin and does not reach it through a different pin.
+- Phone: pin parsing from the pairing link, the DER reader, the
+  certificate callback against a real TLS server, and the media relay with a
+  `Range` request.
