@@ -15,6 +15,10 @@ terminals the harness runs in; every client reads the same state over HTTP.
   not hard-coded.
 - **Tunnel** — nine providers behind one picker: Tailscale Serve and Funnel, Cloudflare,
   zrok, ngrok, localtunnel, localhost.run, localxpose, plus plain LAN and a custom URL.
+  Cloudflare runs with `--post-quantum`: both legs, phone to edge and cloudflared to
+  edge, use the hybrid X25519MLKEM768 key exchange. If that tunnel does not start
+  (cloudflared's QUIC needs UDP), the daemon starts a classical one and logs it.
+  Tailscale Serve rides WireGuard, whose key exchange is not post-quantum.
 - **Notifications** — the desktop app raises native alerts and answers them in place: an
   approval opens a HUD with the tool call and the same controls the phone has. Phone
   notifications come off the same SSE stream — no push service, no third-party relay.
