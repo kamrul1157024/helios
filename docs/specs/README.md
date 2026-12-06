@@ -74,6 +74,7 @@ what is merged. Some are superseded and stay here for the history.
 | [66-remote-desktop.md](66-remote-desktop.md) | Remote Desktop: See the Machine the Agents Run On |
 | [67-file-media-and-download.md](67-file-media-and-download.md) | File Media and Download: Play the Video, Save the File |
 | [68-lan-tls.md](68-lan-tls.md) | LAN TLS: Encrypt the Local Network Mode |
+| [69-post-quantum-tls.md](69-post-quantum-tls.md) | Post-Quantum TLS: Which Clients Offer X25519MLKEM768 |
 | [ai-narration.md](ai-narration.md) | AI Narration for Voice Mode |
 | [desktop-notification-handoff.md](desktop-notification-handoff.md) | Hand desktop notifications to the desktop app |
 | [desktop-notification-service.md](desktop-notification-service.md) | Desktop Notification Service |

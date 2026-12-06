@@ -31,7 +31,7 @@ const configs = [
     outfile: resolve(out, 'main/main.js'),
     platform: 'node',
     format: 'cjs',
-    target: 'node20',
+    target: 'node24',
     // Electron and ws resolve from node_modules at runtime; bundling electron
     // is impossible and bundling ws pulls in optional native deps we do not
     // want. Everything else is bundled so the packaged app has one file.
@@ -45,7 +45,7 @@ const configs = [
     // Sandboxed preload scripts are loaded as CommonJS and may only require
     // 'electron' — anything else must be bundled in.
     format: 'cjs',
-    target: 'node20',
+    target: 'node24',
     external: ['electron'],
   },
   {
@@ -54,7 +54,7 @@ const configs = [
     outfile: resolve(out, 'renderer/renderer.js'),
     platform: 'browser',
     format: 'iife',
-    target: 'chrome128',
+    target: 'chrome148',
     // The fonts the stylesheet asks for are copied beside the bundle and their
     // url() rewritten, so the packaged app carries them rather than reaching
     // for whatever the machine happens to have installed.
@@ -70,7 +70,7 @@ const configs = [
     platform: 'browser',
     format: 'iife',
     globalName: 'heliosMermaid',
-    target: 'chrome128',
+    target: 'chrome148',
   },
   {
     // highlight.js for diffs and markdown fences, in a worker of its own (spec
@@ -81,7 +81,7 @@ const configs = [
     outfile: resolve(out, 'renderer/highlight-worker.js'),
     platform: 'browser',
     format: 'iife',
-    target: 'chrome128',
+    target: 'chrome148',
   },
   {
     // The approval HUD: its own window, its own bundle, same preload. Sharing
@@ -92,7 +92,7 @@ const configs = [
     outfile: resolve(out, 'renderer/hud.js'),
     platform: 'browser',
     format: 'iife',
-    target: 'chrome128',
+    target: 'chrome148',
     loader: { '.css': 'css', '.woff2': 'file' },
   },
 ]

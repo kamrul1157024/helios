@@ -78,6 +78,12 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
+      # desktop/e2e/pq-tls.spec.ts builds its TLS servers from test/pq-tls.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
       - run: npm ci
         working-directory: desktop
 
@@ -200,6 +206,12 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+
+      # mobile/test/pq_tls_test.dart builds its TLS servers from test/pq-tls.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2

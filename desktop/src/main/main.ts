@@ -15,6 +15,7 @@ import { ThemeRegistry } from './themes.ts'
 import { registerIpc } from './ipc.ts'
 import { FILE_SCHEME } from '../shared/file-scheme.ts'
 import { lockNavigation } from './navigation.ts'
+import { preferPostQuantum } from './tls.ts'
 
 /** dist/main → dist. The main bundle is CommonJS, so __dirname is the real thing. */
 const distDir = path.join(__dirname, '..')
@@ -94,6 +95,13 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 async function start(): Promise<void> {
+  // Before anything opens a connection: see tls.ts.
+  preferPostQuantum()
+  // A file download is saved through a dialog that suggests its name in
+  // Downloads. Electron 35 started taking an XDG portal as old as version 3,
+  // which ignores that suggestion; asking for 4 keeps the portal where it can
+  // honour it and falls back to the GTK or KDE dialog where it cannot.
+  if (process.platform === 'linux') app.commandLine.appendSwitch('xdg-portal-required-version', '4')
   app.setAppUserModelId('dev.helios.desktop')
   if (process.defaultApp) {
     // Development: the executable is Electron itself, so the scheme has to be

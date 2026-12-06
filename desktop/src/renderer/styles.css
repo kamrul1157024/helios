@@ -4455,10 +4455,14 @@ figure.mermaid svg {
   color: var(--on-surface-variant);
 }
 
+/* min-width: 0 so the search row shrinks with a narrow sidebar. Without it the
+   field's intrinsic width holds the row at 330px, and the last toggle spills
+   under the editor beside it, where it cannot be clicked. */
 .find {
   flex: 1;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
 }
 
