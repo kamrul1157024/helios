@@ -113,6 +113,13 @@ export class Notifier {
     })
     notification.on('click', () => this.onActivate(target))
     notification.on('close', () => this.shown.delete(key))
+    // Since Electron 42 a Mac banner goes through UNNotification, which turns
+    // away an app it does not consider signed. That arrives here, not as a
+    // throw; the tray still counts the notification either way.
+    notification.on('failed', (_event, error) => {
+      this.shown.delete(key)
+      console.error(`notification ${key} failed:`, error)
+    })
     this.shown.set(key, notification)
     notification.show()
   }

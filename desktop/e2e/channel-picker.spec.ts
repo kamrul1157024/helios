@@ -52,10 +52,13 @@ test('Enter puts the session in the channel', async ({ window, daemon }) => {
 
   await openRowMenu(window)
   await window.getByText('Add to channel…').click()
+  // The channel, and "New channel". Enter before the list arrives picks the
+  // only row there is, which makes a channel rather than joining one.
+  await expect(window.locator('.quick-row')).toHaveCount(2)
   await window.keyboard.press('Enter')
 
+  await expect.poll(() => daemon.writes().filter((write) => write.kind === 'join').length).toBe(1)
   const joined = daemon.writes().filter((write) => write.kind === 'join')
-  expect(joined).toHaveLength(1)
   if (joined[0]?.kind === 'join') expect(joined[0].channelId).toBe('ch_1')
 
   // Having done it, the app shows the conversation it was done to.
@@ -75,8 +78,8 @@ test('a name that matches nothing offers to create it', async ({ window, daemon 
   await expect(window.locator('.quick-row.new-channel')).toContainText('orders-migration')
   await window.keyboard.press('Enter')
 
+  await expect.poll(() => daemon.writes().filter((write) => write.kind === 'channel').length).toBe(1)
   const made = daemon.writes().filter((write) => write.kind === 'channel')
-  expect(made).toHaveLength(1)
   if (made[0]?.kind === 'channel') expect(made[0].name).toBe('orders-migration')
 })
 
@@ -111,8 +114,8 @@ test('closing a channel puts it away, and it can be read back', async ({ window,
   await window.locator('.channel-row').click({ button: 'right' })
   await window.getByText('Close', { exact: true }).click()
 
+  await expect.poll(() => daemon.writes().filter((write) => write.kind === 'archive').length).toBe(1)
   const archived = daemon.writes().filter((write) => write.kind === 'archive')
-  expect(archived).toHaveLength(1)
   if (archived[0]?.kind === 'archive') expect(archived[0].archived).toBe(true)
 
   // Out of the list, but not gone: it is under a disclosure that starts shut.
@@ -158,8 +161,8 @@ test('a channel is renamed on its row', async ({ window, daemon }) => {
   await field.fill('api-redesign')
   await window.keyboard.press('Enter')
 
+  await expect.poll(() => daemon.writes().filter((write) => write.kind === 'rename').length).toBe(1)
   const renamed = daemon.writes().filter((write) => write.kind === 'rename')
-  expect(renamed).toHaveLength(1)
   if (renamed[0]?.kind === 'rename') expect(renamed[0].name).toBe('api-redesign')
   await expect(window.locator('.channel-row')).toContainText('api-redesign')
 })
@@ -197,8 +200,8 @@ test('Reopen brings the composer back', async ({ window, daemon }) => {
 
   await window.locator('.channel-closed-note button').click()
 
+  await expect.poll(() => daemon.writes().filter((write) => write.kind === 'archive').length).toBe(1)
   const archived = daemon.writes().filter((write) => write.kind === 'archive')
-  expect(archived).toHaveLength(1)
   if (archived[0]?.kind === 'archive') expect(archived[0].archived).toBe(false)
   await expect(window.locator('.channel textarea')).toBeVisible()
 })
@@ -213,8 +216,8 @@ test('a new channel can be opened with something to say', async ({ window, daemo
   await window.locator('.quick-message').fill('align on {items, next} before Friday')
   await window.locator('.quick-message').press('Enter')
 
+  await expect.poll(() => daemon.writes().filter((write) => write.kind === 'channel').length).toBe(1)
   const made = daemon.writes().filter((write) => write.kind === 'channel')
-  expect(made).toHaveLength(1)
   if (made[0]?.kind === 'channel') {
     expect(made[0].name).toBe('orders-migration')
     expect(made[0].message).toBe('align on {items, next} before Friday')
@@ -230,8 +233,8 @@ test('adding to a channel can carry a message too', async ({ window, daemon }) =
   await window.locator('.quick-message').fill('bringing you in on this')
   await window.locator('.quick-message').press('Enter')
 
+  await expect.poll(() => daemon.writes().filter((write) => write.kind === 'post').length).toBe(1)
   expect(daemon.writes().filter((write) => write.kind === 'join')).toHaveLength(1)
   const posted = daemon.writes().filter((write) => write.kind === 'post')
-  expect(posted).toHaveLength(1)
   if (posted[0]?.kind === 'post') expect(posted[0].message).toBe('bringing you in on this')
 })

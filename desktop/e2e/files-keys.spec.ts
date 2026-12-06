@@ -145,6 +145,10 @@ test('two files of one name say which folder each is in', async ({ window }) => 
   const tree = await openTree(window)
   await tree.locator('.tree-row', { hasText: 'desktop' }).click()
   await tree.locator('.tree-row', { hasText: 'src' }).click()
+  // Both rows before either click: src/index.ts lands above desktop/index.ts
+  // when the folder's listing arrives, and a click aimed before that opens the
+  // same file twice.
+  await expect(tree.locator('.tree-row', { hasText: 'index.ts' })).toHaveCount(2)
   await tree.locator('.tree-row', { hasText: 'index.ts' }).first().click()
   await tree.locator('.tree-row', { hasText: 'index.ts' }).nth(1).click()
   const suffixes = shown(window).locator('.ws-tab-suffix')
