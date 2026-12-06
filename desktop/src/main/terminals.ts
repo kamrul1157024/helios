@@ -145,7 +145,7 @@ export class TerminalManager extends EventEmitter {
     const base = host.record.url.replace(/^http/, 'ws')
     const token = async (): Promise<string> => host.api.authHeader().slice('Bearer '.length)
     if (shell) {
-      return { kind: 'ws', url: `${base}/api/terminals/${encodeURIComponent(req.terminalId!)}`, token }
+      return { kind: 'ws', url: `${base}/api/terminals/${encodeURIComponent(req.terminalId!)}`, token, agent: host.api.wsAgent }
     }
 
     const query = req.wake ? '?wake=1' : ''
@@ -153,6 +153,7 @@ export class TerminalManager extends EventEmitter {
       kind: 'ws',
       url: `${base}/api/sessions/${encodeURIComponent(req.sessionId)}/terminal${query}`,
       token,
+      agent: host.api.wsAgent,
     }
   }
 

@@ -691,6 +691,9 @@ export interface HostRecord {
   device_id: string
   /** True when the daemon is on this machine, so terminals dial the unix socket. */
   local: boolean
+  /** `sha256/<base64>` of the host's TLS key, from the pairing link. Set only
+   *  for a LAN host serving its own certificate; it replaces CA trust (spec 68). */
+  pin?: string
 }
 
 export type HostConnectionState = 'connecting' | 'online' | 'offline' | 'unpaired'

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1332,6 +1333,10 @@ var OnTunnelConfigChanged func(provider, customURL, tailscaleMode string)
 // daemon at startup; the bind is fixed for the life of the process.
 var PublicBind string
 
+// PublicTLS reports whether the public server speaks TLS to the LAN. Set by
+// the daemon at startup, like PublicBind.
+var PublicTLS bool
+
 func (s *InternalServer) handleTunnelStatus(w http.ResponseWriter, r *http.Request) {
 	if TunnelManager == nil {
 		jsonResponse(w, http.StatusOK, map[string]interface{}{
@@ -1379,6 +1384,9 @@ func (s *InternalServer) handleTunnelStart(w http.ResponseWriter, r *http.Reques
 	if restartRequiredForBind(req.Provider, PublicBind) {
 		resp["restart_required"] = true
 		resp["message"] = fmt.Sprintf("public API is bound to %s; restart the daemon so it listens on the LAN", PublicBind)
+	} else if req.Provider == "local" && !PublicTLS {
+		resp["restart_required"] = true
+		resp["message"] = "restart the daemon so the local network URL uses HTTPS"
 	}
 	jsonResponse(w, http.StatusOK, resp)
 }
@@ -1405,6 +1413,35 @@ func (s *InternalServer) handleTunnelStop(w http.ResponseWriter, r *http.Request
 	jsonResponse(w, http.StatusOK, map[string]interface{}{"stopped": true})
 }
 
+// currentPairingLink is the pairing link for token through the active tunnel,
+// or "" when there is none.
+func currentPairingLink(token string) string {
+	if TunnelManager == nil {
+		return ""
+	}
+	status := TunnelManager.Status()
+	url, ok := status["public_url"].(string)
+	if !ok || url == "" {
+		return ""
+	}
+	pin, ok := status["tls_pin"].(string)
+	if !ok {
+		pin = ""
+	}
+	return pairingLink(url, token, pin)
+}
+
+// pairingLink builds the link the pairing QR encodes. url and token keep the
+// shape every client already parses. A pin rides in its own query-escaped
+// parameter, which a client that predates it ignores (spec 68, 1.5).
+func pairingLink(url, token, pin string) string {
+	link := fmt.Sprintf("helios://pair?url=%s&token=%s", url, token)
+	if pin != "" {
+		link += "&pin=" + neturl.QueryEscape(pin)
+	}
+	return link
+}
+
 func (s *InternalServer) handleDeviceCreate(w http.ResponseWriter, r *http.Request) {
 	token, err := auth.GeneratePairingToken()
 	if err != nil {
@@ -1418,13 +1455,7 @@ func (s *InternalServer) handleDeviceCreate(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	setupURL := ""
-	if TunnelManager != nil {
-		status := TunnelManager.Status()
-		if url, ok := status["public_url"].(string); ok && url != "" {
-			setupURL = fmt.Sprintf("helios://pair?url=%s&token=%s", url, token)
-		}
-	}
+	setupURL := currentPairingLink(token)
 
 	jsonResponse(w, http.StatusOK, map[string]interface{}{
 		"token":      token,
@@ -1468,13 +1499,7 @@ func (s *InternalServer) handleDeviceRekey(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	setupURL := ""
-	if TunnelManager != nil {
-		status := TunnelManager.Status()
-		if url, ok := status["public_url"].(string); ok && url != "" {
-			setupURL = fmt.Sprintf("helios://pair?url=%s&token=%s", url, token)
-		}
-	}
+	setupURL := currentPairingLink(token)
 
 	jsonResponse(w, http.StatusOK, map[string]interface{}{
 		"kid":       req.KID,

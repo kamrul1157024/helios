@@ -79,7 +79,7 @@ var tunnelProviders = []struct {
 	{id: "localtunnel", label: "localtunnel (zero signup)"},
 	{id: "localhostrun", label: "localhost.run (no install — uses SSH)"},
 	{id: "localxpose", label: "localxpose (regional, reserved domains)"},
-	{id: "local", label: "Local Network (no HTTPS)"},
+	{id: "local", label: "Local Network (HTTPS, key-pinned)"},
 	{id: "custom", label: "Custom URL"},
 }
 

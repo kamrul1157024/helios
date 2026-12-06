@@ -16,7 +16,9 @@ import '../models/message.dart';
 import '../models/file_error.dart';
 import '../utils/file_types.dart';
 import 'api_client.dart';
+import 'media_relay.dart';
 import 'notification_service.dart';
+import 'pinned_tls.dart';
 
 export '../models/desktop.dart';
 export '../models/file_error.dart';
@@ -1370,13 +1372,21 @@ class DaemonAPIService extends ChangeNotifier {
   /// (spec 67, 3.1). `stream=1` tells the daemon the body is not held in
   /// memory, which lifts its 10 MB limit. The player sends its own Range
   /// requests with the header attached.
+  ///
+  /// A pinned LAN host goes through [MediaRelay], because the native player
+  /// cannot check the pin itself (spec 68).
   Future<MediaSource> mediaSource(String path) async {
-    return MediaSource(
-      uri: Uri.parse(
-        '$serverUrl/api/file/raw?path=${Uri.encodeComponent(path)}&stream=1',
-      ),
-      headers: {'Authorization': 'Bearer ${await _api.getToken()}'},
+    final uri = Uri.parse(
+      '$serverUrl/api/file/raw?path=${Uri.encodeComponent(path)}&stream=1',
     );
+    final headers = {'Authorization': 'Bearer ${await _api.getToken()}'};
+    if (TlsPins.isPinned(uri)) {
+      return MediaSource(
+        uri: await MediaRelay.instance.open(uri, headers),
+        headers: const {},
+      );
+    }
+    return MediaSource(uri: uri, headers: headers);
   }
 
   /// Streams [path] into [destination], never holding more than one chunk.

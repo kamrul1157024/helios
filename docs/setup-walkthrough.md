@@ -75,7 +75,7 @@ Your phone needs a way to reach your machine. Pick a tunnel provider:
 │      localtunnel (zero signup)                needs setup  │
 │      localhost.run (no install — uses SSH)    ready        │
 │      localxpose (regional, reserved domains)  needs setup  │
-│      Local Network (no HTTPS)                 ready        │
+│      Local Network (HTTPS, key-pinned)        ready        │
 │      Custom URL                               ready        │
 │                                                            │
 │    ↑/↓ navigate  enter select  q quit                      │

@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import type https from 'node:https'
 import net from 'node:net'
 import WebSocket from 'ws'
 
@@ -18,7 +19,7 @@ import {
 /** Where a tab's bytes come from. */
 export type Endpoint =
   | { kind: 'unix'; path: string }
-  | { kind: 'ws'; url: string; token: () => Promise<string> }
+  | { kind: 'ws'; url: string; token: () => Promise<string>; agent?: https.Agent }
 
 export interface TerminalConnOptions {
   endpoint: Endpoint
@@ -150,7 +151,7 @@ export class TerminalConn extends EventEmitter {
     })
   }
 
-  private async dialWebSocket(endpoint: { url: string; token: () => Promise<string> }): Promise<WebSocket> {
+  private async dialWebSocket(endpoint: { url: string; token: () => Promise<string>; agent?: https.Agent }): Promise<WebSocket> {
     // The header is the reason all network I/O lives in the main process: a
     // browser WebSocket cannot set Authorization, and the renderer must never
     // hold the device key to begin with.
@@ -159,6 +160,7 @@ export class TerminalConn extends EventEmitter {
       const ws = new WebSocket(endpoint.url, {
         headers: { Authorization: `Bearer ${token}` },
         handshakeTimeout: DIAL_TIMEOUT,
+        agent: endpoint.agent,
         // The stream is long-lived and entirely client-paced; a redraw storm is
         // not a reason to tear it down.
         maxPayload: 64 << 20,

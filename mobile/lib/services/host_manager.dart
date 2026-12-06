@@ -12,6 +12,7 @@ import 'api_client.dart';
 import 'background_watch.dart';
 import 'daemon_api_service.dart';
 import 'notification_service.dart';
+import 'pinned_tls.dart';
 
 /// Narrows the offline hosts to the ones the current filter is showing.
 ///
@@ -149,6 +150,7 @@ class HostManager extends ChangeNotifier {
     if (seedB64 == null) return;
 
     final seed = _base64urlDecode(seedB64);
+    TlsPins.register(host.serverUrl, host.tlsPin);
 
     final api = ApiClient(
       serverUrl: host.serverUrl,
@@ -191,8 +193,12 @@ class HostManager extends ChangeNotifier {
   Future<SetupResult> addHost(
     String pairingToken,
     String serverUrl, {
+    String? tlsPin,
     void Function(String)? onStatus,
   }) async {
+    // Pinned before the first request, so the pairing token itself never
+    // reaches a host with the wrong key.
+    TlsPins.register(serverUrl, tlsPin);
     try {
       // 1. Generate Ed25519 keypair
       onStatus?.call('Generating keys...');
@@ -220,6 +226,15 @@ class HostManager extends ChangeNotifier {
             'kid': deviceId,
             'public_key': publicKeyB64,
           }),
+        );
+      } on HandshakeException {
+        return SetupResult.error(
+          tlsPin == null
+              ? 'The host\'s HTTPS certificate is not trusted. Scan a new '
+                    'pairing QR from: helios start'
+              : 'The host did not prove the key in the QR code. Make sure '
+                    'you are on the same network as the host, then scan a new '
+                    'QR from: helios start',
         );
       } catch (e) {
         return SetupResult.error(_unreachableMessage(serverUrl));
@@ -284,6 +299,7 @@ class HostManager extends ChangeNotifier {
         deviceId: deviceId,
         colorIndex: nextColorIndex,
         addedAt: DateTime.now(),
+        tlsPin: tlsPin,
       );
 
       await _secureStorage.write(

@@ -111,6 +111,7 @@ export class DesktopManager {
     })
     const ws = new WebSocket(`${host.record.url.replace(/^http/, 'ws')}/api/desktop/tunnel?${query}`, 'guacamole', {
       handshakeTimeout: DIAL_TIMEOUT,
+      agent: host.api.wsAgent,
       // A full-screen redraw is one frame of PNG blobs, and a big screen makes
       // a big frame.
       maxPayload: 64 << 20,

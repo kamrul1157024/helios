@@ -44,7 +44,7 @@ dependencies:
   markdown: ^7.3.0
   # HTML preview: a webview to render the page, and a parser to rewrite it
   # before it gets there. See docs/specs/51-file-previews.md.
-  webview_flutter: ^4.10.0
+  webview_flutter: ^4.13.0
   html: ^0.15.5
   # Syntax highlighting
   flutter_highlight: ^0.7.0

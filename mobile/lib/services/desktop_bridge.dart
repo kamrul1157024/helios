@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../models/desktop.dart';
+import 'pinned_tls.dart';
 
 /// Close codes the tunnel uses (see the contract in spec 66, D2).
 const closeBadTicket = 4401;
@@ -124,6 +125,18 @@ class WebViewDesktopBridge implements DesktopBridge {
             return same
                 ? NavigationDecision.navigate
                 : NavigationDecision.prevent;
+          },
+          // A LAN host's certificate is its own (spec 68). The WebView does
+          // not use dart:io, so the pin is checked here, against the page's
+          // host, and anything else is refused.
+          onSslAuthError: (error) {
+            final page = _page;
+            final der = error.certificate?.data;
+            final pinned =
+                page != null &&
+                der != null &&
+                TlsPins.acceptsDer(der, page.host, page.port);
+            pinned ? error.proceed() : error.cancel();
           },
           onWebResourceError: (error) {
             if (error.isForMainFrame ?? true) {
