@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
+	"log"
 	"os"
 	"os/exec"
 	"regexp"
@@ -16,6 +18,9 @@ import (
 type CloudflareTunnel struct {
 	cmd *exec.Cmd
 	url string
+	// PostQuantum is whether the running tunnel connects to the edge with
+	// hybrid ML-KEM key exchange. False only after a fallback.
+	PostQuantum bool
 }
 
 func (t *CloudflareTunnel) Provider() string { return "cloudflare" }
@@ -28,49 +33,95 @@ func (t *CloudflareTunnel) PID() int {
 	return 0
 }
 
+// cloudflaredArgs is the quick-tunnel command line. With postQuantum the
+// tunnel to Cloudflare's edge offers only X25519MLKEM768, so traffic recorded
+// on that link today cannot be decrypted by a future quantum computer. The
+// other leg, phone to edge, is ordinary TLS 1.3, where Cloudflare already
+// negotiates the same hybrid group with any client that offers it.
+func cloudflaredArgs(localURL string, postQuantum bool) []string {
+	args := []string{"tunnel"}
+	if postQuantum {
+		args = append(args, "--post-quantum")
+	}
+	return append(args, "--url", localURL)
+}
+
+// Start brings up a post-quantum tunnel, and a classical one only if that
+// fails. The post-quantum tunnel can fail where the classical one works, on a
+// network that blocks the UDP that cloudflared's QUIC transport needs; a
+// tunnel that works is worth more than one that does not start, so the
+// fallback is taken and said out loud in the log.
 func (t *CloudflareTunnel) Start(localPort int) error {
 	binary, err := exec.LookPath("cloudflared")
 	if err != nil {
 		return fmt.Errorf("cloudflared not found: install with 'brew install cloudflared'")
 	}
-
 	localURL := fmt.Sprintf("http://localhost:%d", localPort)
-	t.cmd = exec.Command(binary, "tunnel", "--url", localURL)
+	pqErr := t.startOnce(binary, localURL, true)
+	if pqErr == nil {
+		t.PostQuantum = true
+		return nil
+	}
+	log.Printf("tunnel: cloudflare post-quantum tunnel did not start (%v); starting a classical one", pqErr)
+	if err := t.startOnce(binary, localURL, false); err != nil {
+		return err
+	}
+	t.PostQuantum = false
+	return nil
+}
+
+func (t *CloudflareTunnel) startOnce(binary, localURL string, postQuantum bool) error {
+	t.cmd = exec.Command(binary, cloudflaredArgs(localURL, postQuantum)...)
 	t.cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 
 	stderr, err := t.cmd.StderrPipe()
 	if err != nil {
 		return fmt.Errorf("create stderr pipe: %w", err)
 	}
-
 	if err := t.cmd.Start(); err != nil {
 		return fmt.Errorf("start cloudflared: %w", err)
 	}
-
-	// Detach — we manage via PID, not parent-child
-	go t.cmd.Wait()
-
-	// Parse stderr for the tunnel URL
-	urlCh := make(chan string, 1)
+	exited := make(chan struct{})
+	// Reaped here so an exit is seen at once, not after the timeout.
 	go func() {
-		scanner := bufio.NewScanner(stderr)
-		re := regexp.MustCompile(`https://[a-zA-Z0-9-]+\.trycloudflare\.com`)
-		for scanner.Scan() {
-			line := scanner.Text()
-			if match := re.FindString(line); match != "" {
-				urlCh <- match
-				return
-			}
+		if err := t.cmd.Wait(); err != nil {
+			log.Printf("tunnel: cloudflared exited: %v", err)
 		}
+		close(exited)
 	}()
+
+	urlCh := make(chan string, 1)
+	go scanCloudflareURL(stderr, urlCh)
 
 	select {
 	case url := <-urlCh:
 		t.url = url
 		return nil
+	case <-exited:
+		return fmt.Errorf("cloudflared exited before it gave a tunnel URL")
 	case <-time.After(30 * time.Second):
-		killProcess(t.cmd.Process.Pid)
+		if err := killProcess(t.cmd.Process.Pid); err != nil {
+			log.Printf("tunnel: stop cloudflared: %v", err)
+		}
 		return fmt.Errorf("timeout waiting for cloudflare tunnel URL")
+	}
+}
+
+var cloudflareURL = regexp.MustCompile(`https://[a-zA-Z0-9-]+\.trycloudflare\.com`)
+
+// scanCloudflareURL reads cloudflared's log until it names the tunnel URL, and
+// drains it afterwards so cloudflared never blocks on a full pipe.
+func scanCloudflareURL(stderr io.Reader, urlCh chan<- string) {
+	scanner := bufio.NewScanner(stderr)
+	sent := false
+	for scanner.Scan() {
+		if sent {
+			continue
+		}
+		if match := cloudflareURL.FindString(scanner.Text()); match != "" {
+			urlCh <- match
+			sent = true
+		}
 	}
 }
 
