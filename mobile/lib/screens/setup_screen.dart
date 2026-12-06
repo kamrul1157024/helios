@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:provider/provider.dart';
 import '../services/host_manager.dart';
+import '../services/pinned_tls.dart';
 import 'home_screen.dart';
 
 /// Whether QR scanning should be the default input mode.
@@ -13,8 +14,14 @@ bool get _defaultToScanner => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 class SetupScreen extends StatefulWidget {
   final String? deepLinkToken;
   final String? deepLinkServer;
+  final String? deepLinkPin;
 
-  const SetupScreen({super.key, this.deepLinkToken, this.deepLinkServer});
+  const SetupScreen({
+    super.key,
+    this.deepLinkToken,
+    this.deepLinkServer,
+    this.deepLinkPin,
+  });
 
   @override
   State<SetupScreen> createState() => _SetupScreenState();
@@ -32,7 +39,11 @@ class _SetupScreenState extends State<SetupScreen> {
     super.initState();
     if (widget.deepLinkToken != null && widget.deepLinkServer != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _doSetup(widget.deepLinkToken!, widget.deepLinkServer!);
+        _doSetup(
+          widget.deepLinkToken!,
+          widget.deepLinkServer!,
+          widget.deepLinkPin,
+        );
       });
     }
   }
@@ -45,15 +56,15 @@ class _SetupScreenState extends State<SetupScreen> {
 
   Future<void> _handleQR(String rawValue) async {
     if (_loading) return;
-    final parsed = _parsePairingUrl(rawValue);
+    final parsed = PairingLink.parse(rawValue);
     if (parsed == null) return;
-    await _doSetup(parsed.token, parsed.serverUrl);
+    await _doSetup(parsed.token, parsed.serverUrl, parsed.pin);
   }
 
   Future<void> _handleManualSubmit() async {
     final input = _urlController.text.trim();
     if (input.isEmpty) return;
-    final parsed = _parsePairingUrl(input);
+    final parsed = PairingLink.parse(input);
     if (parsed == null) {
       setState(
         () =>
@@ -61,10 +72,10 @@ class _SetupScreenState extends State<SetupScreen> {
       );
       return;
     }
-    await _doSetup(parsed.token, parsed.serverUrl);
+    await _doSetup(parsed.token, parsed.serverUrl, parsed.pin);
   }
 
-  Future<void> _doSetup(String token, String serverUrl) async {
+  Future<void> _doSetup(String token, String serverUrl, String? pin) async {
     setState(() {
       _loading = true;
       _error = null;
@@ -75,7 +86,12 @@ class _SetupScreenState extends State<SetupScreen> {
     final hm = context.read<HostManager>();
     final hasExistingHosts = hm.hosts.isNotEmpty;
 
-    final result = await hm.addHost(token, serverUrl, onStatus: _addStatus);
+    final result = await hm.addHost(
+      token,
+      serverUrl,
+      tlsPin: pin,
+      onStatus: _addStatus,
+    );
 
     if (result.ok) {
       _addStatus('Approved!');
@@ -493,22 +509,4 @@ class _SetupScreenState extends State<SetupScreen> {
       ),
     );
   }
-}
-
-class _ParsedPairing {
-  final String token;
-  final String serverUrl;
-  _ParsedPairing(this.token, this.serverUrl);
-}
-
-_ParsedPairing? _parsePairingUrl(String input) {
-  if (input.startsWith('helios://')) {
-    try {
-      final uri = Uri.parse(input.replaceFirst('helios://', 'https://'));
-      final token = uri.queryParameters['token'];
-      final url = uri.queryParameters['url'];
-      if (token != null && url != null) return _ParsedPairing(token, url);
-    } catch (_) {}
-  }
-  return null;
 }

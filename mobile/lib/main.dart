@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 // Both packages export `Provider`, `ChangeNotifierProvider` and `Consumer`, so
@@ -10,12 +11,14 @@ import 'providers/daemon_providers.dart';
 import 'providers/theme_provider.dart';
 import 'services/host_manager.dart';
 import 'services/notification_service.dart';
+import 'services/pinned_tls.dart';
 import 'screens/setup_screen.dart';
 import 'screens/home_screen.dart';
 import 'widgets/skeleton.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  HttpOverrides.global = PinnedHttpOverrides();
   await NotificationService.instance.init();
 
   // One instance, handed to both trees: `provider` for the widgets that already
@@ -75,6 +78,7 @@ class _AuthGateState extends State<AuthGate> {
   late AppLinks _appLinks;
   String? _deepLinkToken;
   String? _deepLinkServer;
+  String? _deepLinkPin;
   StreamSubscription<Uri>? _linkSub;
 
   @override
@@ -107,12 +111,12 @@ class _AuthGateState extends State<AuthGate> {
 
   void _processUri(Uri uri) {
     if (uri.scheme == 'helios' && uri.host == 'pair') {
-      final token = uri.queryParameters['token'];
-      final url = uri.queryParameters['url'];
-      if (token != null && url != null) {
+      final link = PairingLink.fromUri(uri);
+      if (link != null) {
         setState(() {
-          _deepLinkToken = token;
-          _deepLinkServer = url;
+          _deepLinkToken = link.token;
+          _deepLinkServer = link.serverUrl;
+          _deepLinkPin = link.pin;
         });
       }
     }
@@ -144,6 +148,7 @@ class _AuthGateState extends State<AuthGate> {
         return SetupScreen(
           deepLinkToken: _deepLinkToken,
           deepLinkServer: _deepLinkServer,
+          deepLinkPin: _deepLinkPin,
         );
       },
     );

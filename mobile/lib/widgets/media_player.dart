@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart' as rp;
 import 'package:video_player/video_player.dart';
 
 import '../providers/daemon_providers.dart';
+import '../services/media_relay.dart';
 
 /// A video or a sound from the host, streamed rather than read (spec 67, 3.1).
 ///
@@ -33,6 +34,9 @@ class _MediaPlayerViewState extends rp.ConsumerState<MediaPlayerView> {
   VideoPlayerController? _controller;
   Object? _error;
 
+  /// Where the current controller streams from, released with it.
+  Uri? _source;
+
   @override
   void initState() {
     super.initState();
@@ -49,6 +53,7 @@ class _MediaPlayerViewState extends rp.ConsumerState<MediaPlayerView> {
       _error = null;
     });
     await previous?.dispose();
+    MediaRelay.instance.release(_source);
     await _load();
   }
 
@@ -59,6 +64,7 @@ class _MediaPlayerViewState extends rp.ConsumerState<MediaPlayerView> {
       return;
     }
     final source = await svc.mediaSource(widget.path);
+    _source = source.uri;
     final controller = VideoPlayerController.networkUrl(
       source.uri,
       httpHeaders: source.headers,
@@ -91,6 +97,7 @@ class _MediaPlayerViewState extends rp.ConsumerState<MediaPlayerView> {
   void dispose() {
     _controller?.removeListener(_onTick);
     _controller?.dispose();
+    MediaRelay.instance.release(_source);
     super.dispose();
   }
 
