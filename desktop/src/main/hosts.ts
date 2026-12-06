@@ -7,6 +7,8 @@ import path from 'node:path'
 import { ApiClient } from './api.ts'
 import { EventStream } from './sse.ts'
 import { generateDeviceKey, publicKeyBase64, type DeviceKey } from './keys.ts'
+import { parsePairingURL } from './pairing-link.ts'
+import { fetcherFor, type Fetch } from './pin.ts'
 import { writePrivateFile } from './private-file.ts'
 import type { HostConnectionState, HostRecord, HostStatus } from '../shared/models.ts'
 
@@ -98,7 +100,7 @@ export class HostRegistry extends EventEmitter {
   }
 
   private instantiate(record: HostRecord, key: DeviceKey): HostHandle {
-    const api = new ApiClient(record.url, key)
+    const api = new ApiClient(record.url, key, record.pin)
     const events = new EventStream(api)
     const handle: HostHandle = { record, api, events, key, state: 'connecting' }
 
@@ -169,28 +171,32 @@ export class HostRegistry extends EventEmitter {
 
   /**
    * Pairs with a remote daemon from a `helios://pair?url=…&token=…` URL — the
-   * same one the setup QR encodes, since a desktop has no camera.
+   * same one the setup QR encodes, since a desktop has no camera. A `pin` in
+   * the link is held from the first request on, so even the pairing token
+   * never reaches a host with the wrong key.
    */
   async pairURL(pairingUrl: string, name?: string): Promise<HostRecord> {
-    const { url, token } = parsePairingURL(pairingUrl)
+    const { url, token, pin } = parsePairingURL(pairingUrl)
 
     const key = generateDeviceKey()
     const paired = await postJSON<{ success?: boolean; error?: string; message?: string }>(
       `${url}/api/auth/pair`,
       { token, kid: key.kid, public_key: publicKeyBase64(key.seed) },
+      fetcherFor(pin),
     )
     if (paired.error) throw new Error(paired.message ?? `pairing rejected: ${paired.error}`)
 
-    return this.adopt({ name: name ?? hostnameOf(url), url, local: isLoopback(url) && runDirReadable() }, key)
+    return this.adopt({ name: name ?? hostnameOf(url), url, local: isLoopback(url) && runDirReadable(), pin }, key)
   }
 
-  private adopt(spec: { name: string; url: string; local: boolean }, key: DeviceKey): HostRecord {
+  private adopt(spec: { name: string; url: string; local: boolean; pin?: string }, key: DeviceKey): HostRecord {
     const record: HostRecord = {
       id: key.kid,
       name: spec.name,
       url: spec.url.replace(/\/$/, ''),
       device_id: key.kid,
       local: spec.local,
+      ...(spec.pin ? { pin: spec.pin } : {}),
     }
     this.instantiate(record, key)
     this.persist()
@@ -240,17 +246,6 @@ export class HostRegistry extends EventEmitter {
 
 // ─── helpers ─────────────────────────────────────────────────────────────
 
-export function parsePairingURL(input: string): { url: string; token: string } {
-  const trimmed = input.trim()
-  // Accept the scheme form and a bare query, since people paste both.
-  const query = trimmed.includes('?') ? trimmed.slice(trimmed.indexOf('?') + 1) : trimmed
-  const params = new URLSearchParams(query)
-  const url = params.get('url')
-  const token = params.get('token')
-  if (!url || !token) throw new Error('pairing link needs both url and token')
-  return { url: url.replace(/\/$/, ''), token }
-}
-
 function isLoopback(url: string): boolean {
   try {
     const host = new URL(url).hostname
@@ -286,8 +281,8 @@ function stripSecret(stored: StoredHost): HostRecord {
   return record
 }
 
-async function postJSON<T>(url: string, body: unknown): Promise<T> {
-  const res = await fetch(url, {
+async function postJSON<T>(url: string, body: unknown, send: Fetch = fetch): Promise<T> {
+  const res = await send(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

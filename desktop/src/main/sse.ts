@@ -46,7 +46,7 @@ export class EventStream extends EventEmitter {
     this.controller = controller
 
     try {
-      const response = await fetch(`${this.api.baseUrl}/api/events`, {
+      const response = await this.api.fetch(`${this.api.baseUrl}/api/events`, {
         headers: { Authorization: this.api.authHeader(), Accept: 'text/event-stream' },
         signal: controller.signal,
       })
