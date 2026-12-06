@@ -76,6 +76,7 @@ type Manager struct {
 	active         Tunnel
 	heliosDir      string
 	providerConfig ProviderConfig
+	localCerts     LocalCerts
 
 	// OnZrokTokenCreated is called when a new zrok reservation token is created.
 	OnZrokTokenCreated func(token string)
@@ -93,6 +94,14 @@ func (m *Manager) SetProviderConfig(cfg ProviderConfig) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.providerConfig = cfg
+}
+
+// SetLocalCerts makes the "local" provider hand out HTTPS URLs pinned to the
+// store's key. The daemon calls it only when the public server speaks TLS.
+func (m *Manager) SetLocalCerts(c LocalCerts) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.localCerts = c
 }
 
 // SetTailscaleMode switches the Tailscale exposure mode, leaving the rest of
@@ -117,11 +126,15 @@ func (m *Manager) Status() map[string]interface{} {
 		}
 	}
 
-	return map[string]interface{}{
+	status := map[string]interface{}{
 		"active":     true,
 		"provider":   m.active.Provider(),
 		"public_url": m.active.URL(),
 	}
+	if p, ok := m.active.(interface{ Pin() string }); ok && p.Pin() != "" {
+		status["tls_pin"] = p.Pin()
+	}
+	return status
 }
 
 // Adopt checks for an existing tunnel from a previous daemon run.
@@ -214,7 +227,7 @@ func (m *Manager) newTunnel(provider, customURL string, localPort int) (Tunnel, 
 		}
 		return tailscale.New(mode, port), nil
 	case "local":
-		return &LocalTunnel{port: localPort}, nil
+		return &LocalTunnel{port: localPort, certs: m.localCerts}, nil
 	case "custom":
 		return &CustomTunnel{customURL: customURL}, nil
 	case "zrok":

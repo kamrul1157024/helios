@@ -14,6 +14,7 @@ import (
 
 	"github.com/kamrul1157024/helios/internal/backend"
 	"github.com/kamrul1157024/helios/internal/desktop"
+	"github.com/kamrul1157024/helios/internal/lantls"
 	"github.com/kamrul1157024/helios/internal/notifications"
 	"github.com/kamrul1157024/helios/internal/provider"
 	claude "github.com/kamrul1157024/helios/internal/provider/claude"
@@ -130,6 +131,26 @@ func withDesktopEnv(env, desktopEnv map[string]string) map[string]string {
 		merged[k] = v
 	}
 	return merged
+}
+
+// enableLANTLS makes the public server speak HTTPS when the "local" provider
+// is configured, and makes that provider hand out pinned HTTPS URLs (spec 68).
+// It follows the same rule as ResolvePublicBind: the listener is fixed at
+// startup, so a switch to "local" at run time needs a restart.
+func enableLANTLS(cfg *Config, tunnelMgr *tunnel.Manager, publicSrv *server.PublicServer) error {
+	if cfg.Tunnel.Provider != "local" {
+		return nil
+	}
+	certs := lantls.NewStore(filepath.Join(HeliosDir(), "tls"))
+	pin, err := certs.Ensure("")
+	if err != nil {
+		return fmt.Errorf("LAN TLS certificate: %w", err)
+	}
+	tunnelMgr.SetLocalCerts(certs)
+	publicSrv.UseLANTLS(certs.TLSConfig())
+	server.PublicTLS = true
+	log.Printf("  LAN TLS:  on (pin %s)", pin)
+	return nil
 }
 
 func startDaemon(cfg *Config) error {
@@ -266,6 +287,9 @@ func startDaemon(cfg *Config) error {
 	server.PublicBind = publicBind
 	internalSrv := server.NewInternalServer(cfg.Server.InternalPort, shared)
 	publicSrv := server.NewPublicServer(publicBind, cfg.Server.PublicPort, shared)
+	if err := enableLANTLS(cfg, tunnelMgr, publicSrv); err != nil {
+		return err
+	}
 
 	// Watch newly launched sessions for the workspace-trust dialog
 	server.StartTrustWatcher(shared)

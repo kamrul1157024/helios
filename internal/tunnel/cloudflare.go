@@ -161,15 +161,28 @@ func getNgrokURL() (string, error) {
 	return "", fmt.Errorf("no tunnel URL found")
 }
 
+// LocalCerts makes the LAN certificate name an address and reports the pin
+// clients must trust (spec 68). The daemon sets one only when the public
+// server speaks TLS.
+type LocalCerts interface {
+	Ensure(ip string) (pin string, err error)
+}
+
 // LocalTunnel discovers LAN IP — no tunnel process needed.
 type LocalTunnel struct {
-	port int
-	url  string
+	port  int
+	url   string
+	pin   string
+	certs LocalCerts
 }
 
 func (t *LocalTunnel) Provider() string { return "local" }
 func (t *LocalTunnel) URL() string      { return t.url }
 func (t *LocalTunnel) PID() int         { return 0 }
+
+// Pin is the SPKI pin of the LAN certificate, or "" when the public server
+// speaks plain HTTP.
+func (t *LocalTunnel) Pin() string { return t.pin }
 
 func (t *LocalTunnel) Start(localPort int) error {
 	ip, err := getLANIP()
@@ -177,8 +190,7 @@ func (t *LocalTunnel) Start(localPort int) error {
 		return err
 	}
 	t.port = localPort
-	t.url = fmt.Sprintf("http://%s:%d", ip, localPort)
-	return nil
+	return t.publish(ip)
 }
 
 func (t *LocalTunnel) Stop() error { return nil }
@@ -194,8 +206,25 @@ func (t *LocalTunnel) Reconcile(_ context.Context) (string, bool, error) {
 	if err != nil {
 		return "", false, fmt.Errorf("discover LAN IP: %w", err)
 	}
-	t.url = fmt.Sprintf("http://%s:%d", ip, t.port)
+	if err := t.publish(ip); err != nil {
+		return "", false, err
+	}
 	return t.url, true, nil
+}
+
+// publish sets the URL for ip. With certificates it is HTTPS, and the
+// certificate is made to name ip first; the key, and so the pin, never change.
+func (t *LocalTunnel) publish(ip string) error {
+	if t.certs == nil {
+		t.url, t.pin = fmt.Sprintf("http://%s:%d", ip, t.port), ""
+		return nil
+	}
+	pin, err := t.certs.Ensure(ip)
+	if err != nil {
+		return fmt.Errorf("LAN certificate: %w", err)
+	}
+	t.url, t.pin = fmt.Sprintf("https://%s:%d", ip, t.port), pin
+	return nil
 }
 
 // CustomTunnel uses a user-provided URL — no process to manage.
