@@ -14,7 +14,8 @@ terminals the harness runs in; every client reads the same state over HTTP.
   `internal/provider`: hooks, actions, commands, models and capabilities are registered,
   not hard-coded.
 - **Tunnel** — nine providers behind one picker: Tailscale Serve and Funnel, Cloudflare,
-  zrok, ngrok, localtunnel, localhost.run, localxpose, plus plain LAN and a custom URL.
+  zrok, ngrok, localtunnel, localhost.run, localxpose, plus LAN (HTTPS with a
+  self-signed certificate pinned through the pairing QR, `internal/lantls`) and a custom URL.
 - **Notifications** — the desktop app raises native alerts and answers them in place: an
   approval opens a HUD with the tool call and the same controls the phone has. Phone
   notifications come off the same SSE stream — no push service, no third-party relay.
