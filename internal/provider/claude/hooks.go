@@ -779,6 +779,14 @@ func handleStopFailure(ctx *provider.HookContext, w http.ResponseWriter, r *http
 	updateSessionTranscript(ctx, &input)
 	renameSessionWindow(ctx, input.SessionID, "error", input.CWD)
 
+	// A headless run (claude -p, the Agent SDK) has no person watching it, and
+	// the program that started it gets the error itself.
+	if isHeadless(input.TranscriptPath) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{}`)
+		return
+	}
+
 	notifID := notifications.GenerateNotificationID()
 	lastDetail := ctx.DB.LastSessionDetail(input.SessionID)
 	sess, _ := ctx.DB.GetSession(input.SessionID)
@@ -999,6 +1007,8 @@ func handleSessionEnd(ctx *provider.HookContext, w http.ResponseWriter, r *http.
 	if err := ctx.DB.UpdateSessionStatus(input.SessionID, "terminated", event); err != nil {
 		log.Printf("hook: mark %s terminated: %v", input.SessionID, err)
 	}
+	// Nobody can retry a turn in a session that is over.
+	resolveSessionErrors(ctx, input.SessionID)
 	ctx.Notify("session_status", map[string]interface{}{
 		"session_id": input.SessionID,
 		"status":     "terminated",
@@ -1091,6 +1101,8 @@ func handlePromptSubmit(ctx *provider.HookContext, w http.ResponseWriter, r *htt
 	updateSessionTranscript(ctx, &input)
 	updateSessionPermissionMode(ctx, &input)
 	renameSessionWindow(ctx, input.SessionID, "active", input.CWD)
+	// A new prompt is the user moving on from the turn that failed.
+	resolveSessionErrors(ctx, input.SessionID)
 
 	if input.Message != "" {
 		ctx.DB.UpdateSessionLastUserMessage(input.SessionID, input.Message)
@@ -1132,6 +1144,15 @@ const askUserQuestionTool = "AskUserQuestion"
 func resolveSessionQuestions(ctx *provider.HookContext, sessionID string) {
 	if _, err := ctx.Mgr.ResolveSessionByType(sessionID, "claude.question", "resolved", "claude"); err != nil {
 		log.Printf("hook: resolve questions for %s: %v", sessionID, err)
+	}
+}
+
+// resolveSessionErrors retracts the session's error notification once it no
+// longer describes the session. Left pending, it is offered again to every
+// client that reconnects, so a phone shows it as new days later.
+func resolveSessionErrors(ctx *provider.HookContext, sessionID string) {
+	if _, err := ctx.Mgr.ResolveSessionByType(sessionID, "claude.error", "resolved", "claude"); err != nil {
+		log.Printf("hook: resolve errors for %s: %v", sessionID, err)
 	}
 }
 
