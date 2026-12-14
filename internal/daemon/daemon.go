@@ -183,6 +183,13 @@ func startDaemon(cfg *Config) error {
 
 	mgr := notifications.NewManager(db)
 	mgr.StartCleanup()
+	// An error raised before an older daemon learned to clear it stays pending
+	// for ever, and every reconnecting client shows it again as new.
+	if ids, err := mgr.ResolveEndedSessionsByType("claude.error", "resolved", "helios"); err != nil {
+		log.Printf("resolve stale error notifications: %v", err)
+	} else if len(ids) > 0 {
+		log.Printf("resolved %d error notification(s) of ended sessions", len(ids))
+	}
 
 	// Register providers. Order is the order clients list them in.
 	RegisterProviders(cfg.Server.InternalPort)

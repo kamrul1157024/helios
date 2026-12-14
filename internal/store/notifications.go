@@ -196,6 +196,44 @@ func (s *Store) ResolveSessionNotificationsByType(sourceSession, nType, status, 
 	return ids, nil
 }
 
+// ResolveEndedSessionNotificationsByType resolves the pending notifications of
+// one type whose session has ended, or is no longer known at all. A session
+// that is over has nobody left to act on them, and a pending one is offered
+// again to every client that reconnects.
+func (s *Store) ResolveEndedSessionNotificationsByType(nType, status, source string) ([]string, error) {
+	const ended = `type = ? AND status = 'pending' AND source_session NOT IN (
+		SELECT session_id FROM sessions WHERE status != 'terminated')`
+	rows, err := s.db.Query(`SELECT id FROM notifications WHERE `+ended, nType)
+	if err != nil {
+		return nil, fmt.Errorf("query pending %s notifications of ended sessions: %w", nType, err)
+	}
+	defer rows.Close()
+
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan pending %s notification: %w", nType, err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("scan pending %s notifications: %w", nType, err)
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := s.db.Exec(
+		`UPDATE notifications SET status = ?, resolved_at = ?, resolved_source = ? WHERE `+ended,
+		status, now, source, nType,
+	); err != nil {
+		return nil, fmt.Errorf("resolve pending %s notifications of ended sessions: %w", nType, err)
+	}
+	return ids, nil
+}
+
 func (s *Store) TruncateNotifications(keep int) error {
 	_, err := s.db.Exec(`
 		DELETE FROM notifications

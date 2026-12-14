@@ -78,3 +78,30 @@ func TestResolveSessionNotificationsByType_NoPendingIsNotAnError(t *testing.T) {
 		t.Errorf("ids = %v, want none", ids)
 	}
 }
+
+func TestResolveEndedSessionNotificationsByType(t *testing.T) {
+	s := setupTestStore(t)
+	for id, status := range map[string]string{"live": "idle", "ended": "terminated"} {
+		if err := s.UpsertSession(&Session{SessionID: id, Source: "claude", CWD: "/tmp", Status: status}); err != nil {
+			t.Fatalf("seed session %s: %v", id, err)
+		}
+	}
+	seedNotification(t, s, "n-live", "live", "claude.error", "pending")
+	seedNotification(t, s, "n-ended", "ended", "claude.error", "pending")
+	seedNotification(t, s, "n-gone", "never-recorded", "claude.error", "pending")
+	seedNotification(t, s, "n-perm", "ended", "claude.permission", "pending")
+
+	ids, err := s.ResolveEndedSessionNotificationsByType("claude.error", "resolved", "helios")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if len(ids) != 2 {
+		t.Errorf("resolved %v, want n-ended and n-gone", ids)
+	}
+	want := map[string]string{"n-live": "pending", "n-ended": "resolved", "n-gone": "resolved", "n-perm": "pending"}
+	for id, status := range want {
+		if got := statusOf(t, s, id); got != status {
+			t.Errorf("%s: status = %q, want %q", id, got, status)
+		}
+	}
+}

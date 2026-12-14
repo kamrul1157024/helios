@@ -128,6 +128,17 @@ func (m *Manager) ResolveSessionByType(sessionID, nType, status, source string) 
 	return ids, nil
 }
 
+// ResolveEndedSessionsByType resolves the pending notifications of one type
+// whose session has ended, and tells clients to drop them.
+func (m *Manager) ResolveEndedSessionsByType(nType, status, source string) ([]string, error) {
+	ids, err := m.db.ResolveEndedSessionNotificationsByType(nType, status, source)
+	if err != nil {
+		return nil, fmt.Errorf("resolve %s notifications of ended sessions: %w", nType, err)
+	}
+	m.announceAll(ids, status, source)
+	return ids, nil
+}
+
 func (m *Manager) announceAll(ids []string, status, source string) {
 	for _, id := range ids {
 		m.unblock(id, Decision{Status: status})
