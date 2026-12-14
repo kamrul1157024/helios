@@ -58,8 +58,9 @@ provider.RegisterSmallModelCaller("claude", func(ctx context.Context, system, pr
 
     cmd := exec.CommandContext(ctx, "claude",
         "-p",
-        "--bare",
         "--model", "haiku",
+        "--setting-sources", "",  // not --bare: bare mode skips the keychain login
+        "--strict-mcp-config",
         "--tools", "",
         "--no-session-persistence",
         "--output-format", "json",
