@@ -221,25 +221,41 @@ func (p *Provider) AutoTitle(ctx *provider.HookContext, sessionID, cwd, transcri
 
 // Complete runs the CLI with the cheapest model, which respects whatever auth
 // the user already has rather than asking for a key.
+//
+// Not --bare, though that is the obvious flag for a hookless one-shot: bare
+// mode never reads the keychain, so on a claude.ai login every call came back
+// "Not logged in" and only an API key or a cloud provider in the environment
+// could title a session. The flags below are the parts of bare mode this needs.
+// No setting sources means none of the user's hooks — Helios's own among them,
+// which would otherwise report the title call as a session of its own — and no
+// tools, MCP servers or saved session leave it a plain completion.
 func (p *Provider) Complete(ctx context.Context, system, prompt string) (string, error) {
 	cmd := exec.CommandContext(ctx, p.bin,
-		"--bare", "-p",
+		"-p",
 		"--model", "haiku",
 		"--output-format", "json",
+		"--setting-sources", "",
+		"--strict-mcp-config",
+		"--tools", "",
+		"--disable-slash-commands",
+		"--no-session-persistence",
 		"--system-prompt", system,
 	)
 	cmd.Stdin = strings.NewReader(prompt)
 
-	output, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("claude cli: %w", err)
-	}
+	// The CLI exits non-zero on an API error but still writes its JSON, and
+	// that carries the reason. Reporting only the exit status is how "not
+	// logged in" spent months looking like "exit status 1".
+	output, runErr := cmd.Output()
 
 	var result struct {
 		Result  string `json:"result"`
 		IsError bool   `json:"is_error"`
 	}
 	if err := json.Unmarshal(output, &result); err != nil {
+		if runErr != nil {
+			return "", fmt.Errorf("claude cli: %w", runErr)
+		}
 		return "", fmt.Errorf("parse response: %w", err)
 	}
 	if result.IsError {
